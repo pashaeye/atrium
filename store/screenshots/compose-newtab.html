@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8">
+<style>* { margin: 0; } body { width: 1280px; height: 800px; overflow: hidden; } canvas { display: block; }</style>
+<canvas id="c" width="1280" height="800"></canvas>
+<script>
+// The New Tab shot came from the screenshot build, whose name showed as "Atrium (screenshots)": write "Atrium".
+const img = new Image();
+img.onload = () => {
+  const c = document.getElementById('c'), x = c.getContext('2d');
+  x.drawImage(img, 0, 0, 1280, 800);
+  const at = (px, py) => { const d = x.getImageData(px, py, 1, 1).data; return `rgb(${d[0]},${d[1]},${d[2]})`; };
+  const font = '500 12.5px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+  // address bar chip: keep its icon, shorten it to fit "Atrium"
+  const omni = at(217, 18), chipBg = at(99, 11);
+  const url = x.getImageData(216, 8, 440, 20); // the address text, moved up to the shorter chip below
+  x.fillStyle = omni; x.fillRect(112, 8, 545, 20);
+  x.font = '500 11px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+  const tw = x.measureText('Atrium').width, end = 114 + tw + 9, r = 9;
+  x.fillStyle = chipBg; x.beginPath(); x.moveTo(112, 9); x.lineTo(end - r, 9); x.arc(end - r, 18, r, -Math.PI / 2, Math.PI / 2); x.lineTo(112, 27); x.closePath(); x.fill();
+  x.fillStyle = '#d4d2dc'; x.textBaseline = 'middle'; x.fillText('Atrium', 114, 18.5);
+  x.putImageData(url, Math.round(end + 4), 8);
+  document.title = 'done';
+};
+img.src = 'raw/Screenshot 2026-11-21 at 19.59.00.png';
+</script>
