@@ -17,9 +17,9 @@ Spaces for Chrome’s vertical tabs: Favorites, Pinned tabs, a Command Bar, Peek
 **Category:** Productivity → Tools (or Workflow & Planning)
 **Language:** English
 
-**Description**
+**Description** (rewritten after the 22 Nov 2026 rejection: no lists of brand names — “excessive keywords”; one mention of Arc kept on purpose)
 ```
-Atrium turns Chrome's side panel into a calm home for your tabs. Organise vertical tabs into Spaces for work, home and projects, keep Favorites and Pinned tabs that never get lost, and find anything with a Command Bar — all inside Chrome, next to its own vertical tabs. Inspired by modern browsers like Arc, made for people who want that workflow without switching browsers.
+Atrium turns Chrome's side panel into a calm home for your tabs. Organise vertical tabs into Spaces for work, home and projects, keep Favorites and Pinned tabs that never get lost, and find anything with a Command Bar — all inside Chrome, next to its own vertical tabs. Made for people who loved working in Spaces in browsers like Arc, and want that workflow in Chrome.
 
 SPACES
 • One Space per part of your life, each with its own colour, icon and tabs. Switch with a click, a swipe or ⌥⇧1–9.
@@ -36,7 +36,7 @@ FAVORITES, PINNED AND TODAY
 COMMAND BAR AND NEW TAB
 • Search open tabs, Spaces, bookmarks and history from the New Tab page, the Search button or ⌥⇧K.
 • Your history day by day, grouped by site.
-• @ commands: search Google, AI Mode, Perplexity, YouTube, Maps, GitHub, ChatGPT, Claude or Translate right from the bar.
+• @ commands: type @ and a short name to search a site or ask an AI assistant right from the bar.
 
 PEEK
 • Shift-click a link to preview it in a card over the page, then keep it as a tab or close it.

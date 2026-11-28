@@ -4,6 +4,10 @@ All notable changes to Atrium (called Spaces before 1.0). Versions follow [Seman
 
 The history before 0.8.1 was reconstructed from the development log (239 requests, 14–20 November 2026), so the dates of the early versions are approximate.
 
+## 1.5.22 — 2026-11-24
+- Focus: a hidden tab you open during focus moves to the top of Today, so after focus it stays up with the tabs you worked in instead of dropping back to the bottom.
+- Pages without an icon (local servers, files) no longer blink in Chrome's tab strip, and the sidebar shows a plain globe instead of a broken image.
+
 ## 1.5.21 — 2026-11-21
 - The first-focus notification check is remembered under a new name, so it shows once more for anyone who saw the older note.
 

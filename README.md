@@ -1,5 +1,7 @@
 # Atrium — Vertical Tabs, Spaces & Sidebar for Chrome
 
+**[Install from the Chrome Web Store](https://chromewebstore.google.com/detail/pmekpejepljnifncfhhcffijjhlcdelf)**
+
 Plain JavaScript (ES modules), no build step and no dependencies.
 
 ## Install

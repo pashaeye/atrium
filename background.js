@@ -1782,6 +1782,10 @@ chrome.tabs.onActivated.addListener(({ tabId }) => serial(async () => {
   if (!focus?.before?.includes(tabId)) return;
   focus.before = focus.before.filter((id) => id !== tabId);
   await setFocus(focus);
+  // …and moves to the top of Today, so it stays with the tabs of this focus when focus ends.
+  const keys = await getOrderKeys();
+  const top = Math.max(0, ...Object.values(keys), ...(await chrome.tabs.query({})).map((t) => t.id));
+  await setOrderKeys({ ...keys, [tabId]: top + 1 });
 }));
 
 // The blocked page asks what's going on and for a short pass.

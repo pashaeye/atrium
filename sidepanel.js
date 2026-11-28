@@ -415,6 +415,12 @@ function setHTML(el, html) {
 }
 
 watchDarkIcons('.fav img, img.ico');
+// A site icon that doesn't load shows a plain globe instead of a broken image.
+const GLOBE = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25" fill="none" stroke="#8e8e93" stroke-width="1.3"/><path d="M1.9 8h12.2M8 1.75c-1.9 2-1.9 10.5 0 12.5M8 1.75c1.9 2 1.9 10.5 0 12.5" fill="none" stroke="#8e8e93" stroke-width="1.1"/></svg>');
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (img instanceof HTMLImageElement && img.matches('.fav img, img.ico') && img.src !== GLOBE) img.src = GLOBE;
+}, true);
 
 /** Favorites are updated in place: a tile whose icon is unchanged keeps its <img>, so switching tabs
     doesn't reload and repaint every icon (they used to blink). */

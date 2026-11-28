@@ -28,10 +28,12 @@
 5. [x] **Upload** (1.5.21) — Developer Dashboard → New item → `dist/atrium-<version>.zip`.
 6. [x] **Store listing tab** — description, category, language, screenshots, promo tile, home page and support links (all in `store/listing.md`).
 7. [x] **Privacy practices tab** — single purpose, one justification per permission, data usage, privacy policy URL (`store/listing.md`).
-8. [x] **Distribution** — submitted for review on 2026-11-21. — public, all regions, free. Submit for review (usually a few days with broad permissions).
+8. [x] **Distribution** — submitted for review on 2026-11-21. Rejected 2026-11-22 (“Spam and Placement”, Yellow Argon: brand names listed in the description). Description fixed in store/listing.md; resubmitted with 1.5.22. **Published 2026-11-28:** https://chromewebstore.google.com/detail/pmekpejepljnifncfhhcffijjhlcdelf (item id pmekpejepljnifncfhhcffijjhlcdelf). — public, all regions, free. Submit for review (usually a few days with broad permissions).
 9. [ ] Answer reviewer questions if any (send them to me).
 
+## Store rules learned
+- No lists of other products or brand names in the description (keyword spam). Describe features in your own words.
+
 ## After release
-- Once it's live: put the store link on docs/index.html (“Install from the Chrome Web Store”) and in README.
 - Updates: change → version + CHANGELOG → `./build.sh` → upload the new zip in the dashboard (same item).
 - Next: settings and Spaces sync between computers; the Incognito proxy and Google panel back.

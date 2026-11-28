@@ -15,16 +15,30 @@
 
   const pageIcons = () => [...document.querySelectorAll('link[rel]')].filter((l) => l !== mine && ICON_REL.test(l.rel));
 
-  /** The page's own icon: the first declared one, else /favicon.ico. */
-  function realIcon() {
+  /** The page's own declared icon, or '' when it declares none. */
+  function declaredIcon() {
     const l = pageIcons().find((x) => /icon/i.test(x.rel) && !/mask|apple/i.test(x.rel)) || pageIcons()[0]
       || [...document.querySelectorAll('link[data-spaces-rel]')][0];
     const href = l?.getAttribute('href');
-    try { return new URL(href || '/favicon.ico', location.href).href; } catch { return ''; }
+    if (!href) return '';
+    try { return new URL(href, location.href).href; } catch { return ''; }
   }
-  function report() {
-    const url = realIcon();
-    if (!url || url === reported || !alive()) return;
+  // A page that declares no icon: /favicon.ico counts only if it's really there (local servers and pages
+  // without an icon would otherwise leave a broken image in the sidebar).
+  let fallbackChecked = false;
+  async function report() {
+    let url = declaredIcon();
+    if (!url) {
+      if (fallbackChecked || location.protocol === 'file:') return;
+      fallbackChecked = true;
+      const guess = new URL('/favicon.ico', location.href).href;
+      try {
+        const r = await fetch(guess, { method: 'HEAD', credentials: 'omit', cache: 'force-cache' });
+        if (!r.ok || !/image/i.test(r.headers.get('content-type') || 'image')) return;
+      } catch { return; }
+      url = guess;
+    }
+    if (url === reported || !alive()) return;
     reported = url;
     try { chrome.runtime.sendMessage({ type: 'realIcon', host: location.hostname, url }).catch(() => {}); } catch { /* reloaded */ }
   }
@@ -38,7 +52,9 @@
       mine.rel = 'icon';
       mine.href = PLAIN;
     }
-    if (mine.parentNode !== document.head || document.head.lastElementChild !== mine) document.head.append(mine);
+    // Only put back when it's gone: moving it to the end on every change of <head> (pages and local dev
+    // servers keep adding styles there) made Chrome reload the tab's icon over and over.
+    if (mine.parentNode !== document.head) document.head.append(mine);
   }
   function restore() {
     observer?.disconnect();
@@ -49,7 +65,10 @@
   function start() {
     apply();
     // Sites change their icon (unread counts…): put the circle back, after noting the new real one.
-    observer ??= new MutationObserver(() => { if (on) apply(); });
+    // React only to icon links coming or changing, not to every change in the page's <head>.
+    const touchesIcons = (records) => records.some((r) => (r.type === 'attributes' ? r.target.tagName === 'LINK'
+      : [...r.addedNodes, ...r.removedNodes].some((n) => n.nodeName === 'LINK' || n === mine)));
+    observer ??= new MutationObserver((records) => { if (on && touchesIcons(records)) apply(); });
     observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['rel', 'href'] });
   }
   function set(value) {
