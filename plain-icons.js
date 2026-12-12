@@ -15,11 +15,14 @@
 
   const pageIcons = () => [...document.querySelectorAll('link[rel]')].filter((l) => l !== mine && ICON_REL.test(l.rel));
 
-  /** The page's own declared icon, or '' when it declares none. */
+  /** The page's own declared icon, or '' when it declares none. Links already switched off count with
+   * their original rel: after the switch-off the first guess used to be any of them (often the monochrome
+   * mask-icon or the touch icon), so the reported icon changed right after the page loaded. */
   function declaredIcon() {
-    const l = pageIcons().find((x) => /icon/i.test(x.rel) && !/mask|apple/i.test(x.rel)) || pageIcons()[0]
-      || [...document.querySelectorAll('link[data-spaces-rel]')][0];
-    const href = l?.getAttribute('href');
+    const links = [...document.querySelectorAll('link[rel]')].filter((l) => l !== mine)
+      .map((l) => ({ l, rel: l.dataset.spacesRel || l.rel })).filter((x) => ICON_REL.test(x.rel));
+    const pick = links.find((x) => /icon/i.test(x.rel) && !/mask|apple/i.test(x.rel)) || links.find((x) => /apple/i.test(x.rel));
+    const href = pick?.l.getAttribute('href');
     if (!href) return '';
     try { return new URL(href, location.href).href; } catch { return ''; }
   }

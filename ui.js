@@ -70,7 +70,7 @@ addEventListener('blur', closeMenu);
 addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
 
 /**
- * fields: [{ name, label, value, type: 'text' | 'textarea' | 'color' | 'icon' | 'choice', options?, placeholder?, note? }]
+ * fields: [{ name, label, value, type: 'text' | 'email' | 'textarea' | 'color' | 'icon' | 'choice', options?, placeholder?, note?, rows?, spellcheck? }]
  * 'choice' options: [[value, label], …] shown as a segmented control.
  * Resolves with { [name]: value } or null when cancelled.
  */
@@ -94,9 +94,9 @@ export function openModal({ title, text = '', fields, submitLabel = 'Save', altL
           `<button type="button" class="seg-opt" data-pick="${esc(String(v))}" aria-pressed="${String(v) === String(f.value)}">${esc(label)}</button>`).join('')}</div>${note}</div>`;
       }
       if (f.type === 'textarea') {
-        return `<label class="field"><span class="field-label">${esc(f.label)}</span><textarea name="${f.name}" rows="8" spellcheck="false" placeholder="${esc(f.placeholder ?? '')}">${esc(f.value ?? '')}</textarea>${note}</label>`;
+        return `<label class="field"><span class="field-label">${esc(f.label)}</span><textarea name="${f.name}"${f.spellcheck ? ' class="prose"' : ''} rows="${f.rows ?? 8}" spellcheck="${f.spellcheck ? 'true' : 'false'}"${f.cursorAtEnd ? ' data-end="1"' : ''} placeholder="${esc(f.placeholder ?? '')}">${esc(f.value ?? '')}</textarea>${note}</label>`;
       }
-      return `<label class="field"><span class="field-label">${esc(f.label)}</span><input type="text" name="${f.name}" value="${esc(f.value ?? '')}" placeholder="${esc(f.placeholder ?? '')}" autocomplete="off">${note}</label>`;
+      return `<label class="field"><span class="field-label">${esc(f.label)}</span><input type="${f.type === 'email' ? 'email' : 'text'}" name="${f.name}" value="${esc(f.value ?? '')}" placeholder="${esc(f.placeholder ?? '')}" autocomplete="${f.type === 'email' ? 'email' : 'off'}">${note}</label>`;
     };
     back.innerHTML = `<form class="modal">
       <h3>${esc(title)}</h3>
@@ -128,7 +128,9 @@ export function openModal({ title, text = '', fields, submitLabel = 'Save', altL
     back.addEventListener('keydown', (e) => { if (e.key === 'Escape') done(null); });
     const first = form.querySelector('input[name], textarea[name]') || form.querySelector('.btn.primary');
     first?.focus();
-    first?.select?.();
+    // A text field: all selected, to type over. A long text (a kept draft): the cursor at its end.
+    if (first?.tagName === 'TEXTAREA' && first.dataset.end) first.setSelectionRange(first.value.length, first.value.length);
+    else first?.select?.();
   });
 }
 
@@ -184,7 +186,8 @@ export function pickModal({ title, note, items, submitLabel }) {
 let toastTimer;
 /** A short message at the bottom. With `title` and/or `icon` (SVG markup) it's a small card that says
     what it's about; `tone` ('focus' | 'error' | 'done') colours the icon. */
-export function toast(msg, ms = 3500, { title = '', icon = '', tone = '', action = null } = {}) {
+/** ms = 0: it stays until closed or its action is used; onDone runs then (not when another message replaces it). */
+export function toast(msg, ms = 3500, { title = '', icon = '', tone = '', action = null, onDone = null } = {}) {
   const el = document.getElementById('toast');
   if (!el) return console.warn(msg);
   if (title || icon || action) {
@@ -195,9 +198,9 @@ export function toast(msg, ms = 3500, { title = '', icon = '', tone = '', action
     if (action) {
       const b = el.querySelector('.t-act');
       b.textContent = action.label;
-      b.addEventListener('click', () => { action.run(); el.hidden = true; });
+      b.addEventListener('click', () => { action.run(); el.hidden = true; onDone?.(); });
     }
-    el.querySelector('.t-x').addEventListener('click', () => { el.hidden = true; });
+    el.querySelector('.t-x').addEventListener('click', () => { el.hidden = true; onDone?.(); });
   } else {
     el.textContent = msg;
   }
@@ -206,7 +209,7 @@ export function toast(msg, ms = 3500, { title = '', icon = '', tone = '', action
   el.classList.toggle('long', String(msg).length > 44); // more than a line: a card, not a pill
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, ms);
+  if (ms > 0) toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
 /**

@@ -35,5 +35,7 @@
 - No lists of other products or brand names in the description (keyword spam). Describe features in your own words.
 
 ## After release
+- [x] **Feedback (1.8.0)** — relay deployed and URL in feedback.js (1.8.3). Setup, for redoing it: set up the email relay once: follow the steps at the top of `store/feedback-relay.gs`, put the Web app URL into `FEEDBACK_URL` in `feedback.js`, then `./build.sh`. While it's empty, Settings → “Send feedback…” opens but can't send, the sidebar never asks, and `./build.sh` prints a warning. In the dashboard's Privacy tab tick the two new data-usage answers from `store/listing.md`.
+- [ ] **Privacy tab (1.8.x)** — tick the two new data-usage answers from `store/listing.md` (feedback email, feedback text) when uploading 1.8.3.
 - Updates: change → version + CHANGELOG → `./build.sh` → upload the new zip in the dashboard (same item).
 - Next: settings and Spaces sync between computers; the Incognito proxy and Google panel back.

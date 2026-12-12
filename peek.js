@@ -81,6 +81,9 @@
   const isAuth = (u) => /^(accounts|login|auth|sso|id|signin|oauth)\./.test(u.hostname)
     || /(^|\/)(oauth2?|authorize|sso|saml|signin|login)(\/|$|\?)/i.test(u.pathname);
 
+  // Never shown in Peek: a call needs its own tab (camera, microphone, screen sharing).
+  const NEVER_PEEK = /^meet\.google\.com$/;
+
   function linkFrom(e) {
     // composedPath() also finds links inside shadow DOM (web-component sites such as Reddit).
     const a = e.composedPath().find((n) => (n instanceof HTMLAnchorElement || n instanceof SVGAElement) && n.href);
@@ -108,6 +111,11 @@
     const link = linkFrom(e);
     if (!link) return;
     const { a, url } = link;
+    if (NEVER_PEEK.test(url.hostname)) {
+      // A call always opens as a real tab: Shift+click too (Chrome's own Shift+click would make a new window).
+      if (e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); window.open(url.href, '_blank', 'noopener'); }
+      return;
+    }
     if (!e.shiftKey) {
       if (a.hasAttribute?.('download')) return;
       if (isAuth(url)) return;

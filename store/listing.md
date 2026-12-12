@@ -53,7 +53,7 @@ MORE
 • Plain icons in Chrome's tab strip, so your eye stays on the sidebar.
 
 PRIVATE BY DESIGN
-No account, no server, no analytics, no ads. Everything stays in your browser.
+No account, no ads. Your tabs, history and pages stay in your browser; only anonymous feature-usage statistics (you can turn them off in Settings) and feedback you choose to send leave it.
 
 Atrium is an independent project and is not affiliated with Google or with any browser maker.
 ```
@@ -93,11 +93,14 @@ Atrium organises the browser's tabs into Spaces in Chrome's side panel, with Fav
 | scripting | Injects the screenshot tool, the Command Bar card and the copy-link action into the current tab when you use them. |
 | webNavigation | Knows which tab opened which (tab tree) and shows a loading ring as soon as a tab starts loading. |
 | Host permission <all_urls> | Content scripts on pages you open: cover the sites you chose to pause during focus mode, accept a tab dragged out of the sidebar onto the page (it opens in a new window), detect playing media and calls for the sidebar player, open links in Peek, take screenshots (captureVisibleTab), show the Incognito frame, plain tab icons, and keyboard shortcuts that work on any keyboard layout. No page content is collected or sent. |
-| Remote code | No. All code is in the package. |
+| Remote code | No. All code is in the package. (Anonymous usage statistics are sent with fetch() to Google Analytics' Measurement Protocol; no remote scripts are loaded. Feedback the user sends from Settings → Send feedback is posted with fetch() to the developer's Google Apps Script, which emails it to the developer.) |
 
 **Data usage** — tick:
 - Web history: **yes** (read locally to show it in the Command Bar; never leaves the device).
-- Website content: **no**. Personally identifiable info, health, financial, authentication, personal communications, location, user activity: **no**.
+- User activity: **yes** (since 1.7.0): anonymous feature-usage events (e.g. "space_switch", "focus_start") and daily counts of Spaces/Favorites/Pinned, sent to Google Analytics with a random install id; no URLs, titles or typed text. Can be turned off in Settings.
+- Personally identifiable info: **yes** (since 1.8.0): only the email address a user types into the feedback form to get a reply (optional), sent with that feedback to the developer.
+- Personal communications: **yes** (since 1.8.0): the feedback text a user writes and sends to the developer from Settings → Send feedback. Sent only on Send, never shared.
+- Website content: **no**. Health, financial, authentication, location: **no**.
 
 Certify all three:
 - I do not sell or transfer user data to third parties, outside of the approved use cases.

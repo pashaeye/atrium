@@ -4,6 +4,46 @@ All notable changes to Atrium (called Spaces before 1.0). Versions follow [Seman
 
 The history before 0.8.1 was reconstructed from the development log (239 requests, 14–20 November 2026), so the dates of the early versions are approximate.
 
+## 1.9.0 — 2026-12-12
+- Updates: when Chrome has downloaded a new version of Atrium but not installed it yet (it waits until Atrium is idle or Chrome restarts), the sidebar shows a card with “Update now”; closing it hides it until Chrome restarts. Atrium also checks for an update at startup and every few hours. After an update, a card once says which version you're on, with a link to what's new.
+
+## 1.8.3 — 2026-12-12
+- Feedback is switched on: FEEDBACK_URL points to the deployed Apps Script relay, so Send feedback… emails the developer and the one-time “How is it going?” card can appear.
+
+## 1.8.2 — 2026-12-12
+- Settings → Send feedback… is always in the menu, even before the email relay is set up (then sending says so and keeps the draft). build.sh warns while FEEDBACK_URL is empty.
+
+## 1.8.1 — 2026-12-12
+- The “How is it going?” card no longer disappears by itself: it stays until you close it or open the form. If another message replaces it first, it comes back the next time the sidebar opens.
+
+## 1.8.0 — 2026-12-12
+- Feedback from the sidebar: Settings → Send feedback… opens a short form (how it's going, what should be better, an optional email for a reply) that arrives as an email to the developer, through a Google Apps Script relay (store/feedback-relay.gs) so no address is in the extension. Once, a week after install, the sidebar asks with a small card; never during focus. After “Love it” it offers a Chrome Web Store review. A draft that couldn't be sent is kept. Hidden while FEEDBACK_URL in feedback.js is empty. Privacy policy and store texts updated.
+
+## 1.7.0 — 2026-12-12
+- Anonymous usage statistics (Google Analytics 4, Measurement Protocol, in analytics.js): which features get used, a daily count of Spaces / Favorites / Pinned items, versions and OS, with a random install id. No addresses, titles or typed text. Settings → Share anonymous usage statistics turns it off. Nothing is sent while the GA ids in analytics.js are empty. Privacy policy, onboarding and store texts updated.
+
+## 1.6.5 — 2026-12-03
+- New Tab: ⌘V / Ctrl+V right after opening it pastes into the search field even before the field has the cursor, and the field gets the cursor sooner (the check for tabs owned by other extensions no longer holds it up).
+
+## 1.6.4 — 2026-12-03
+- Google Meet never opens in Peek: a meeting link (from Calendar, Gmail, Shift+click or the Command Bar) always opens as a real tab, or in the Meet Favorite when it's opened from Calendar.
+
+## 1.6.3 — 2026-12-02
+- New Tab: typing right away no longer gets lost. The search field takes focus as soon as the page appears, a key pressed anywhere on the page brings it back there, and Enter pressed before the results are ready opens them once they are.
+
+## 1.6.2 — 2026-12-02
+- Sidebar icons: a tab that went from one site to another (a Google search result to Slides or Miro) no longer picks up the old site's icon, and a site's icon no longer switches to its monochrome or touch icon right after the page loads.
+
+## 1.6.1 — 2026-12-02
+- The player no longer blinks during a Google Meet call: a call counts as playing for as long as you're in the meeting, not only while someone speaks, and redraws keep the parts that didn't change.
+
+## 1.6.0 — 2026-12-02
+- With Google Meet in Favorites, "Join with Google Meet" in Google Calendar opens the meeting in the Meet Favorite instead of a new tab. A Meet link opened any other way still gets its own tab, and so does another meeting while the Favorite is in a call.
+
+## 1.5.23 — 2026-12-01
+- Tabs without an icon no longer blink in the sidebar: an icon that failed once shows the globe right away.
+- The player (e.g. a Google Meet call) no longer blinks when it updates: its items are updated in place.
+
 ## 1.5.22 — 2026-11-24
 - Focus: a hidden tab you open during focus moves to the top of Today, so after focus it stays up with the tabs you worked in instead of dropping back to the bottom.
 - Pages without an icon (local servers, files) no longer blink in Chrome's tab strip, and the sidebar shows a plain globe instead of a broken image.

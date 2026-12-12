@@ -90,8 +90,12 @@ function goTo(i) {
 // A tab's icon; without one (closed Pinned item, plain icons in Chrome) the site's remembered real icon,
 // then Chrome's icon store.
 const hostIcon = (u) => realIconFor(state?.realIcons, u);
-const iconOf = (tab, url) =>
-  tab?.favIconUrl && /^(https?|data):/.test(tab.favIconUrl) ? tab.favIconUrl : hostIcon(tab?.url || url) || favicon(tab?.url || url);
+const iconOf = (tab, url) => {
+  const src = tab?.favIconUrl && /^(https?|data):/.test(tab.favIconUrl) ? tab.favIconUrl : hostIcon(tab?.url || url) || favicon(tab?.url || url);
+  // An icon that failed once is drawn as the globe straight away: no broken image flashing on every redraw.
+  return brokenIcons.has(src) ? GLOBE : src;
+};
+const brokenIcons = new Set();
 
 // ---------- Today sorting (view only: Chrome's own tab order is not changed) ----------
 const SORTS = { manual: 'Newest first', domain: 'By domain', title: 'By title', recent: 'Recent' };
@@ -262,7 +266,7 @@ function renderPlayer() {
   const el = $('#player');
   const items = state.player ?? [];
   el.hidden = !items.length;
-  setHTML(el, items.map((p) => {
+  patchKeyed(el, items.map((p) => {
     const art = p.artwork || iconOf({ favIconUrl: p.favIconUrl, url: p.url });
     return `<div class="pl-item${p.playing ? ' playing' : ''}" data-tab="${p.tabId}">
       <img class="pl-art${p.artwork ? '' : ' fav'}" src="${esc(art)}" alt="">
@@ -277,7 +281,7 @@ function renderPlayer() {
       <button class="pl-btn${p.muted ? ' off' : ''}" data-cmd="pl-mute" data-tab="${p.tabId}" title="${p.muted ? 'Unmute' : 'Mute'}">${icon(p.muted ? 'speaker-slash' : 'speaker-high')}</button>
       <button class="pl-btn pl-x" data-cmd="pl-dismiss" data-tab="${p.tabId}" title="Hide from the player">×</button>
     </div>`;
-  }).join(''));
+  }).join(''), 'tab');
 }
 
 
@@ -409,8 +413,25 @@ function pageHtml(s) {
 /** Replace an element's markup only when it changed: no flicker, animations don't restart. */
 function setHTML(el, html) {
   if (el._html === html) return false;
+  // Images already on screen are carried over into the new markup (same src → the same, already
+  // loaded <img>), so a redraw doesn't reload every icon and make them blink.
+  const pool = new Map();
+  for (const img of el.querySelectorAll('img')) {
+    const k = img.getAttribute('src');
+    if (!pool.has(k)) pool.set(k, []);
+    pool.get(k).push(img);
+  }
   el.innerHTML = html;
   el._html = html;
+  if (pool.size) {
+    for (const fresh of el.querySelectorAll('img')) {
+      const old = pool.get(fresh.getAttribute('src'))?.pop();
+      if (!old) continue;
+      for (const a of [...old.attributes]) if (!fresh.hasAttribute(a.name)) old.removeAttribute(a.name);
+      for (const a of [...fresh.attributes]) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+      fresh.replaceWith(old);
+    }
+  }
   return true;
 }
 
@@ -419,28 +440,46 @@ watchDarkIcons('.fav img, img.ico');
 const GLOBE = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25" fill="none" stroke="#8e8e93" stroke-width="1.3"/><path d="M1.9 8h12.2M8 1.75c-1.9 2-1.9 10.5 0 12.5M8 1.75c1.9 2 1.9 10.5 0 12.5" fill="none" stroke="#8e8e93" stroke-width="1.1"/></svg>');
 document.addEventListener('error', (e) => {
   const img = e.target;
-  if (img instanceof HTMLImageElement && img.matches('.fav img, img.ico') && img.src !== GLOBE) img.src = GLOBE;
+  if (!(img instanceof HTMLImageElement) || !img.matches('.fav img, img.ico, img.pl-art') || img.src === GLOBE) return;
+  brokenIcons.add(img.getAttribute('src'));
+  img.src = GLOBE;
 }, true);
 
 /** Favorites are updated in place: a tile whose icon is unchanged keeps its <img>, so switching tabs
     doesn't reload and repaint every icon (they used to blink). */
-function patchFavs(el, html) {
+function patchFavs(el, html) { patchKeyed(el, html, 'id'); }
+/** Rebuild a list in place, keyed by a data attribute: an item whose picture (its direct <img>) didn't
+    change keeps that <img>, so it isn't reloaded and doesn't blink (Favorites, the player). */
+function patchKeyed(el, html, key) {
   if (el._html === html) return;
   el._html = html;
   const tpl = document.createElement('template');
   tpl.innerHTML = html;
-  const old = new Map([...el.children].map((n) => [n.dataset.id, n]));
+  const old = new Map([...el.children].map((n) => [n.dataset[key], n]));
   const next = [...tpl.content.children].map((n) => {
-    const prev = old.get(n.dataset.id);
+    const prev = old.get(n.dataset[key]);
     const img = prev?.querySelector(':scope > img'), nimg = n.querySelector(':scope > img');
     if (!prev || !img || !nimg || img.getAttribute('src') !== nimg.getAttribute('src')) return n;
     for (const a of [...prev.attributes]) if (!n.hasAttribute(a.name)) prev.removeAttribute(a.name);
     for (const a of [...n.attributes]) if (prev.getAttribute(a.name) !== a.value) prev.setAttribute(a.name, a.value);
-    for (const c of [...prev.childNodes]) if (c !== img) c.remove();
-    for (const c of [...n.childNodes]) if (c !== nimg) prev.append(c);
+    // Children that didn't change stay the same nodes (the player's title and buttons don't flash).
+    const keep = new Map();
+    const keyOf = (c) => (c.nodeType === 1 ? c.outerHTML : '#text' + c.data);
+    for (const c of prev.childNodes) if (c !== img) {
+      const k = keyOf(c); if (!keep.has(k)) keep.set(k, []); keep.get(k).push(c);
+    }
+    const kids = [...n.childNodes].map((c) => (c === nimg ? img : keep.get(keyOf(c))?.shift() || c));
+    syncChildren(prev, kids);
     return prev;
   });
-  el.replaceChildren(...next);
+  syncChildren(el, next);
+}
+
+/** Put these nodes in el, in order, touching only what differs: a node re-inserted where it already was
+ * still gets repainted (and loses its hover), which showed as a flash. */
+function syncChildren(el, nodes) {
+  nodes.forEach((n, i) => { if (el.childNodes[i] !== n) el.insertBefore(n, el.childNodes[i] ?? null); });
+  while (el.childNodes.length > nodes.length) el.lastChild.remove();
 }
 
 function render() {
@@ -796,10 +835,15 @@ function settingsMenu() {
       label: (state.plainTabIcons ? '✓\u2002' : '\u2003\u2002') + 'Plain icons in Chrome’s tab strip',
       run: () => act('setPlainTabIcons', { on: !state.plainTabIcons }),
     },
+    {
+      label: (state.usageStats ? '✓\u2002' : '\u2003\u2002') + 'Share anonymous usage statistics',
+      run: () => act('setUsageStats', { on: !state.usageStats }),
+    },
     { separator: true },
     { label: 'Paused sites during focus…', run: focusSitesDialog },
     { label: 'Shortcuts…', run: () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }) },
     { separator: true },
+    { label: 'Send feedback…', run: () => feedbackDialog() }, // always here; the once-a-week card only when sending is set up
     { label: 'Setup guide', run: () => chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html') }) },
     { heading: `Atrium ${chrome.runtime.getManifest().version}` },
   ];
@@ -1338,6 +1382,90 @@ function openNotificationSettings() {
   a.click();
 }
 
+// ---------- feedback ----------
+// Settings → Send feedback…, and once, a week after install, a small card asking how it's going.
+// It goes to the developer by email (feedback.js in the background); a draft that failed to send is kept.
+const STORE_REVIEWS = 'https://chromewebstore.google.com/detail/pmekpejepljnifncfhhcffijjhlcdelf/reviews';
+const FEEDBACK_ASK_AFTER = 7 * 24 * 3600e3;
+
+async function feedbackDialog(prefill = null) {
+  const { feedbackDraft, feedbackEmail = '' } = await chrome.storage.local.get(['feedbackDraft', 'feedbackEmail']).catch(() => ({}));
+  const d = prefill ?? feedbackDraft ?? {};
+  const v = await openModal({
+    title: 'Feedback',
+    text: 'Goes straight to the developer and is read by a person. Bugs, ideas, what gets in the way — all of it helps.',
+    fields: [
+      { name: 'rating', type: 'choice', label: 'How is Atrium so far?', value: d.rating ?? '', options: [['bad', 'Not great'], ['ok', 'Fine'], ['love', 'Love it']] },
+      { name: 'message', type: 'textarea', label: 'What should be better?', value: d.message ?? '', rows: 5, spellcheck: true, cursorAtEnd: true, placeholder: 'What you expected, what happened, what you’d add…' },
+      { name: 'email', type: 'email', label: 'Your email, if you’d like a reply', value: d.email ?? feedbackEmail, placeholder: 'Optional',
+        note: 'Atrium’s and Chrome’s versions and your OS are attached. Nothing about your tabs or pages.' },
+    ],
+    submitLabel: 'Send',
+  });
+  if (!v) return;
+  if (!v.message.trim() && !v.rating) {
+    toast('Pick how it’s going or write a line.', 3000);
+    return feedbackDialog(v);
+  }
+  chrome.storage.local.set({ feedbackAsked: true, feedbackEmail: v.email.trim() }).catch(() => {});
+  try {
+    await send('sendFeedback', v);
+  } catch (e) {
+    chrome.storage.local.set({ feedbackDraft: v }).catch(() => {});
+    toast(e.message, 8000, { title: 'Not sent', icon: ALERT_ICON, tone: 'error', action: { label: 'Try again', run: () => feedbackDialog() } });
+    return;
+  }
+  chrome.storage.local.remove('feedbackDraft').catch(() => {});
+  if (v.rating === 'love') {
+    toast('If you have a minute, a review in the Chrome Web Store helps other people find Atrium.', 15000, {
+      title: 'Thank you!', icon: icon('heart'), tone: 'done',
+      action: { label: 'Write a review', run: () => chrome.tabs.create({ url: STORE_REVIEWS }) },
+    });
+  } else {
+    toast(v.email.trim() ? 'If there’s something to answer, the reply comes to your email.' : 'It’s on its way to the developer.', 4000, { title: 'Thank you!', icon: icon('heart'), tone: 'done' });
+  }
+}
+
+/** After a week of use: a quiet card in the sidebar that stays until you close it or open the form; then it's
+    never shown again. Not during focus, and not over another message (if one replaces it, it's back next time). */
+async function feedbackAskOnce() {
+  if (!state?.feedback || state.focus || !$('#toast').hidden) return;
+  const { installedAt, feedbackAsked } = await chrome.storage.local.get(['installedAt', 'feedbackAsked']).catch(() => ({}));
+  if (feedbackAsked || !installedAt || Date.now() - installedAt < FEEDBACK_ASK_AFTER) return;
+  toast('A week with Atrium. What works, and what gets in the way?', 0, {
+    title: 'How is it going?', icon: icon('heart'),
+    action: { label: 'Share feedback', run: () => feedbackDialog() },
+    onDone: () => chrome.storage.local.set({ feedbackAsked: true }).catch(() => {}),
+  });
+}
+
+// ---------- updates ----------
+// A new version Chrome has downloaded but not installed yet: a card with "Update now" (Atrium restarts with
+// it in a second; the sidebar reopens). Closing the card hides it until Chrome restarts. After an update,
+// once: what's new, with a link to the change log.
+const CHANGELOG_URL = 'https://github.com/pashaeye/atrium/blob/main/CHANGELOG.md';
+async function updateAskOnce() {
+  if (!state || state.focus || !$('#toast').hidden) return;
+  if (state.updateReady) {
+    const { updateDismissed } = await chrome.storage.session.get('updateDismissed').catch(() => ({}));
+    if (updateDismissed === state.updateReady) return;
+    toast(`Atrium ${state.updateReady} is ready. It takes a second; your tabs and Spaces stay as they are.`, 0, {
+      title: 'Update available', icon: icon('rocket-launch'),
+      action: { label: 'Update now', run: () => act('applyUpdate') },
+      onDone: () => chrome.storage.session.set({ updateDismissed: state.updateReady }).catch(() => {}),
+    });
+  } else if (state.justUpdated) {
+    toast(`You’re on Atrium ${state.justUpdated}.`, 0, {
+      title: 'Updated', icon: icon('rocket-launch'), tone: 'done',
+      action: { label: 'What’s new', run: () => chrome.tabs.create({ url: CHANGELOG_URL }) },
+      onDone: () => act('seenWhatsNew'),
+    });
+  }
+}
+chrome.storage.onChanged.addListener((ch, area) => {
+  if (area === 'local' && (ch.updateReady || ch.justUpdated)) refresh().then(updateAskOnce);
+});
+
 async function focusSitesDialog() {
   const sites = await send('getFocusSites', { windowId }).catch(() => []);
   const v = await openModal({
@@ -1397,7 +1525,8 @@ chrome.storage.onChanged.addListener(schedule);
   const panelPort = chrome.runtime.connect({ name: 'sidebar' });
   panelPort.postMessage({ windowId });
   panelPort.onMessage.addListener((m) => { if (m?.type === 'close') window.close(); });
-  refresh();
+  await refresh();
+  setTimeout(async () => { await updateAskOnce(); await feedbackAskOnce(); }, 4000); // after the sidebar has settled
 })();
 
 

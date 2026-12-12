@@ -12,6 +12,25 @@ const IS_OVERLAY = !IS_NEWTAB && new URLSearchParams(location.search).has('overl
 if (IS_OVERLAY) { document.body.classList.remove('popup'); document.body.classList.add('overlay'); }
 const toParent = ({ kind, h }) => window.parent.postMessage({ __spacesCmd: kind, h }, '*');
 const input = document.getElementById('q');
+// Keys typed while the page is still starting go to the field, not nowhere: it takes focus at once, and a key
+// pressed anywhere else on the page (before or after it loads) brings the focus back to it.
+if (document.body.classList.contains('newtab')) input.focus();
+const elsewhere = () => document.activeElement !== input && !document.activeElement?.matches?.('input, textarea, [contenteditable]');
+addEventListener('keydown', (e) => {
+  if (!elsewhere()) return;
+  const paste = (e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'v';
+  if (paste || (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Enter'))) input.focus();
+}, true);
+// ⌘V / Ctrl+V before the field had focus: the pasted text goes into the field anyway.
+addEventListener('paste', (e) => {
+  if (!elsewhere()) return;
+  const text = e.clipboardData?.getData('text/plain');
+  if (!text) return;
+  e.preventDefault();
+  input.focus();
+  input.setRangeText(text.replace(/\s*\n\s*/g, ' ').trim(), input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, 'end');
+  input.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste', bubbles: true }));
+}, true);
 const list = document.getElementById('list');
 const ghost = document.getElementById('ghost');
 // Plain line icons: the magnifier for the field and "Search the web", an arrow for "Open address".
@@ -542,6 +561,7 @@ async function removeFromHistory(i) {
 
 function peekRow(r) {
   if (!r || r.type === 'tab' || r.group || !/^https?:/.test(r.url || '') || !canPeek()) return false;
+  if (/^https?:\/\/meet\.google\.com(?:[/:?#]|$)/.test(r.url)) return false; // calls never open in Peek
   window.__spacesPeekOpen(r.url);
   return true;
 }
@@ -596,6 +616,7 @@ async function runSelected(newTab) {
 
 // ---------- events ----------
 let debounce;
+let enterQueued = null; // Enter pressed before the data loaded (see init)
 input.addEventListener('input', (e) => {
   // "@yt " (a known command followed by a space) becomes the chip right away.
   const m = !scope && /^@(\S+)\s(.*)$/.exec(input.value);
@@ -622,6 +643,7 @@ input.addEventListener('keydown', (e) => {
     if (sel >= results.length - 5) moreFeed();
   } else if (e.key === 'ArrowUp' || (e.key === 'p' && e.ctrlKey)) { e.preventDefault(); setSel(Math.max(0, sel - 1)); }
   else if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); peekRow(results[sel]); }
+  else if (e.key === 'Enter' && !idx) { e.preventDefault(); enterQueued = { meta: e.metaKey || e.ctrlKey }; } // still loading
   else if (e.key === 'Enter') { e.preventDefault(); runSelected(e.metaKey || e.ctrlKey); }
   else if (e.key === 'Escape') { e.preventDefault(); if (IS_NEWTAB || input.value) { input.value = ''; update(); } else finish(); }
 });
@@ -665,20 +687,20 @@ list.addEventListener('click', (e) => {
     // tab right next to this one and close this one. If that fails, keep working here without focus.
     // Not for a New Tab another extension opened into its own tab group (Claude in Chrome and the like):
     // it keeps working with this very tab, so the tab stays as it is (by then its group is set).
-    let foreign = false;
+    // The copy opens at once (typing and ⌘V right after ⌘T land there); this tab closes a moment later,
+    // once it's clear no other extension took it. If one did, the copy closes and this tab comes back.
     if (selfTab && !new URLSearchParams(location.search).has('focus')) {
-      await new Promise((r) => setTimeout(r, 150));
-      const now = await chrome.tabs.get(selfTab.id).catch(() => null);
-      foreign = !!now && now.groupId !== -1 && !!(await send('isForeignGroup', { groupId: now.groupId }).catch(() => false));
-    }
-    if (selfTab && !foreign && !new URLSearchParams(location.search).has('focus')) {
       try {
-        await chrome.tabs.create({
+        const copy = await chrome.tabs.create({
           url: chrome.runtime.getURL('newtab.html?focus=1'),
           windowId: selfTab.windowId, index: selfTab.index + 1, active: true,
         });
-        await chrome.tabs.remove(selfTab.id);
-        return;
+        await new Promise((r) => setTimeout(r, 150));
+        const now = await chrome.tabs.get(selfTab.id).catch(() => null);
+        const foreign = !!now && now.groupId !== -1 && !!(await send('isForeignGroup', { groupId: now.groupId }).catch(() => false));
+        if (!foreign) { await chrome.tabs.remove(selfTab.id); return; }
+        await chrome.tabs.remove(copy.id).catch(() => {});
+        await chrome.tabs.update(selfTab.id, { active: true }).catch(() => {});
       } catch (e) {
         console.warn('focus handoff failed', e);
       }
@@ -695,6 +717,9 @@ list.addEventListener('click', (e) => {
     siteList = [...new Set([...mine.filter(Boolean), ...POPULAR])];
   } catch { /* topSites unavailable: popular list only */ }
   const space = spaceById(idx.activeSpaceId);
-  input.focus();
-  update();
+  if (document.activeElement !== input) input.focus();
+  clearTimeout(debounce);
+  await update();
+  // Enter pressed before the data was here: open what the typed text gives now.
+  if (enterQueued) { const { meta } = enterQueued; enterQueued = null; runSelected(meta); }
 })();

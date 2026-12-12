@@ -25,6 +25,8 @@ The version is in `manifest.json` (shown at the bottom of Settings in the sideba
 | `icons.js`, `icons/ph/` | Phosphor Icons (Fill, MIT) used for Spaces and folders |
 | `shared.js` | Colors, favicons, fuzzy search, messaging |
 | `onboarding.*` | First-run setup page |
+| `analytics.js` | Anonymous usage statistics (GA4), off while its ids are empty |
+| `feedback.js` | Settings → Send feedback: posts the form to the developer's Apps Script relay (`store/feedback-relay.gs`), which emails it |
 | `proxy*.{html,js}`, `serp.js` | Incognito proxy and the Google country / language panel — **off in 1.0** (`FEATURE_PROXY` in background.js; needs the `proxy`, `webRequest`, `webRequestAuthProvider` permissions and serp.js back in the manifest) |
 | `focus-guard.js` | Covers paused sites during focus (content script) |
 | `tab-drop.js` | Lets a page accept a tab dragged out of the sidebar (content script) |

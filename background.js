@@ -12,6 +12,8 @@
 // Tree node: { id, type: 'item', url, title } | { id, type: 'folder', name, icon, collapsed, children: Tree }
 
 import { COLORS, spaceTitle, sameUrl, samePage, realIconFor, iconKey } from './shared.js';
+import { track, trackMessage, dailyPing, statsOn } from './analytics.js';
+import { feedbackConfigured } from './feedback.js';
 
 const uid = () => crypto.randomUUID().slice(0, 8);
 
@@ -628,6 +630,9 @@ async function getState(windowId) {
     player: await playerList(allTabs, await getFocus()),
     sleepAfter: await getSleepAfter(),
     plainTabIcons: (await chrome.storage.local.get('plainTabIcons')).plainTabIcons !== false, // on by default
+    usageStats: await statsOn(),
+    ...(await chrome.storage.local.get(['updateReady', 'justUpdated'])),
+    feedback: feedbackConfigured(),
     realIcons,
     morningReset: await getMorningReset(),
     focus: await getFocus(),
@@ -836,6 +841,10 @@ const handlers = {
   /** Any address (a History or Bookmark result, a closed Pinned item) in an Incognito window. */
   async openIncognito({ url, windowId }) { await openIncognito(url, windowId); },
   async setPlainTabIcons({ on }) { await chrome.storage.local.set({ plainTabIcons: !!on }); },
+  async setUsageStats({ on }) { await chrome.storage.local.set({ usageStats: !!on }); },
+  /** The sidebar's "Update now": Chrome installs the downloaded version and restarts Atrium with it. */
+  async applyUpdate() { setTimeout(() => chrome.runtime.reload(), 100); },
+  async seenWhatsNew() { await chrome.storage.local.remove('justUpdated'); },
   async setMorningReset({ on }) { await chrome.storage.local.set({ morningReset: !!on }); },
   async resetHomePages() { return morningReset({ force: true }); },
   async setSleepAfter({ minutes }) {
@@ -1382,6 +1391,7 @@ const ensureSleepAlarm = () => chrome.alarms.get(SLEEP_ALARM).then((a) => a || c
 chrome.runtime.onInstalled.addListener(ensureSleepAlarm);
 chrome.runtime.onStartup.addListener(ensureSleepAlarm);
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === SLEEP_ALARM) serial(() => sleepInactiveSpaces()); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === SLEEP_ALARM) usagePing(); }); // the daily ping checks its own 20 h
 
 // Older Chrome versions give a discarded tab a new id: move links and memory over to it.
 chrome.tabs.onReplaced.addListener((added, removed) => serial(async () => {
@@ -1479,9 +1489,13 @@ async function playerList(allTabs, focus = null) {
     if (!t.audible && !t.active && !visited.has(t.id)) continue; // restored after a restart, not opened yet
     // A call isn't something to pause or skip: for calls the player offers mic, camera and sound.
     const call = host(t.url || '') === 'meet.google.com' || !!m?.capturing || m?.mic != null || m?.cam != null;
-    if (call && !m?.capturing && !t.audible) continue; // the call is over (still on the call site's page)
+    // Still in the meeting: on a meeting page, or using the camera or microphone. Chrome reports sound only
+    // while someone speaks, so a call doesn't count as "playing" by sound alone: that made the player flip
+    // between playing and paused (and redraw) every time someone started or stopped talking.
+    const inMeeting = call && (!!m?.capturing || /^\/[a-z]{3}-[a-z]{4}-[a-z]{3}(?:$|[/?#])/.test((() => { try { return new URL(t.url).pathname; } catch { return ''; } })()));
+    if (call && !inMeeting && !t.audible) continue; // the call is over (still on the call site's page)
     out.push({
-      tabId: t.id, playing, muted: !!t.mutedInfo?.muted, controllable: !call && !!m && !m.audibleOnly, actions: call ? [] : m?.actions ?? [],
+      tabId: t.id, playing: call ? inMeeting || playing : playing, muted: !!t.mutedInfo?.muted, controllable: !call && !!m && !m.audibleOnly, actions: call ? [] : m?.actions ?? [],
       mic: m?.mic ?? null, cam: m?.cam ?? null,
       // "Meet – Weekly sync" → "Weekly sync"
       title: (call ? (m?.title || t.title || '').replace(/^Meet\s*[–—-]\s*/i, '') : m?.title || t.title || ''), sub: m?.artist || host(t.url || ''),
@@ -1542,7 +1556,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === 'realIcon' && typeof msg.host === 'string' && /^(https?|file|data):/.test(msg.url || '')) {
     // Per app (see iconKey in shared.js), and per tab for the tab that reported it.
     rememberRealIcon(sender.url ? iconKey(sender.url) || msg.host : msg.host, msg.url);
-    if (sender.tab?.id != null) rememberTabIcon(sender.tab.id, msg.url);
+    // The tab's own icon only while the tab is still on that page's site: a report that arrives late, after
+    // the tab went on (from a Google search result to Slides or Miro), used to give the new page the old icon.
+    if (sender.tab?.id != null && sender.url) {
+      chrome.tabs.get(sender.tab.id).then((t) => {
+        if (iconKey(t.url || t.pendingUrl || '') === iconKey(sender.url)) rememberTabIcon(t.id, msg.url);
+      }, () => {});
+    }
     sendResponse({});
     return false;
   }
@@ -1562,11 +1582,58 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return false;
 });
 
-chrome.runtime.onInstalled.addListener(({ reason }) => {
+chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
   serial(reconcileAll);
   if (reason === 'install') chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html') });
+  if (reason === 'install') track('extension_install');
+  if (reason === 'update') track('extension_update');
+  if (reason === 'update') updateInstalled(previousVersion);
+  usagePing();
 });
-chrome.runtime.onStartup.addListener(() => serial(reconcileAll));
+chrome.runtime.onStartup.addListener(() => { serial(reconcileAll); usagePing(); });
+
+// ---------- updates ----------
+// Chrome downloads a new version from the Web Store on its own, but installs it only once Atrium is idle or
+// Chrome restarts, which with the sidebar open can take days. When one is waiting, the sidebar offers
+// "Update now" (local.updateReady = version); after the update it says what changed (local.justUpdated).
+chrome.runtime.onUpdateAvailable.addListener(({ version }) => { chrome.storage.local.set({ updateReady: version }); });
+async function checkForUpdate() {
+  const { lastUpdateCheck = 0 } = await chrome.storage.local.get('lastUpdateCheck');
+  if (Date.now() - lastUpdateCheck < 6 * 3600e3) return; // Chrome throttles frequent checks anyway
+  await chrome.storage.local.set({ lastUpdateCheck: Date.now() });
+  const [status, details] = await new Promise((r) => chrome.runtime.requestUpdateCheck((st, d) => r([st, d])))
+    .catch(() => ['error']);
+  if (status === 'update_available' && details?.version) await chrome.storage.local.set({ updateReady: details.version });
+}
+async function updateInstalled(previousVersion) {
+  const version = chrome.runtime.getManifest().version;
+  await chrome.storage.local.remove('updateReady');
+  // Not for a reload of the same version (a development copy reloaded in chrome://extensions).
+  if (previousVersion && previousVersion !== version) await chrome.storage.local.set({ justUpdated: version });
+}
+chrome.runtime.onStartup.addListener(() => { checkForUpdate().catch(() => {}); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === SLEEP_ALARM) checkForUpdate().catch(() => {}); });
+
+// ---------- anonymous usage statistics (see analytics.js) ----------
+// Which features get used: every message names one (switchSpace, startFocus…). Only that name is noted.
+chrome.runtime.onMessage.addListener((msg) => { trackMessage(msg); return false; });
+/** Once a day: in use, and how many Spaces / Favorites / Pinned items (counts only). */
+async function usagePing() {
+  try {
+    const data = await getData();
+    const count = (nodes) => nodes.reduce((n, x) => n + (x.type === 'folder' ? count(x.children || []) : 1), 0);
+    const local = await chrome.storage.local.get(['plainTabIcons', 'morningReset']);
+    await dailyPing({
+      spaces: data.spaces.length,
+      favorites: data.favorites.length,
+      pinned: data.spaces.reduce((n, s) => n + count(s.pinned || []), 0),
+      windows: (await chrome.windows.getAll({ windowTypes: ['normal'] })).length,
+      tabs: (await chrome.tabs.query({})).length,
+      plain_icons: local.plainTabIcons !== false ? 1 : 0,
+      morning_reset: local.morningReset ? 1 : 0,
+    });
+  } catch (e) { console.warn('[atrium] usage ping', e); }
+}
 
 // ---------- Focus mode (Pomodoro) ----------
 // session.focus = {
@@ -2122,6 +2189,41 @@ chrome.webNavigation.onCreatedNavigationTarget.addListener((d) => {
   if (d.sourceTabId == null || d.tabId == null || d.sourceTabId === d.tabId) return;
   updateParents((p) => { p[d.tabId] = d.sourceTabId; });
 });
+// ---------- Meet links from Calendar open in the Meet Favorite ----------
+// With Google Meet among the Favorites, "Join with Google Meet" in Calendar takes the Favorite's tab to the
+// meeting instead of leaving a new tab. A Meet link typed or opened from anywhere else still gets its own tab,
+// and so does a link to another meeting while the Favorite is in a call (a different meeting code).
+const LINK_INTO_FAVORITE = [{ from: 'calendar.google.com', to: 'meet.google.com' }];
+const MEET_CALL = /^\/[a-z]{3}-[a-z]{4}-[a-z]{3}(?:$|[/?#])/;
+const bareHostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+chrome.webNavigation.onCreatedNavigationTarget.addListener((d) => serial(async () => {
+  const toHost = bareHostOf(d.url);
+  const rule = LINK_INTO_FAVORITE.find((r) => r.to === toHost);
+  if (!rule) return;
+  const source = await tabOrNull(d.sourceTabId);
+  if (!source || bareHostOf(source.url || source.pendingUrl) !== rule.from) return;
+  const data = await getData();
+  const fav = data.favorites.find((f) => bareHostOf(f.url) === rule.to);
+  if (!fav) return;
+  const fresh = await tabOrNull(d.tabId);
+  if (!fresh || fresh.windowId !== source.windowId) return;
+  const S = await getSess();
+  const own = await tabOrNull(S.links[fav.id]);
+  if (own && own.windowId !== fresh.windowId) return; // the Favorite is open in another window
+  if (own) {
+    const path = (u) => { try { return new URL(u).pathname; } catch { return ''; } };
+    const here = own.url || own.pendingUrl || '';
+    const inCall = MEET_CALL.test(path(here));
+    if (inCall && path(here).split('/')[1] !== path(d.url).split('/')[1]) return; // busy in another meeting
+    if (inCall) await api.update(own.id, { active: true });
+    else await api.update(own.id, { url: d.url, active: true });
+  } else {
+    const t = await chrome.tabs.create({ windowId: fresh.windowId, url: d.url, pinned: true, active: true });
+    S.links[fav.id] = t.id;
+    await saveSess(S);
+  }
+  await chrome.tabs.remove(fresh.id).catch(() => {});
+}));
 chrome.tabs.onRemoved.addListener((tabId) => updateParents((p) => {
   if (!(tabId in p) && !Object.values(p).includes(tabId)) return false;
   delete p[tabId]; // its children keep pointing at it and simply show at the top level
