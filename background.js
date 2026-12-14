@@ -1753,12 +1753,15 @@ async function startFocus(windowId, { goal = '', mode = 'pomodoro' } = {}, c) {
   const now = Date.now();
   const kind = mode === 'pomodoro' ? 'pomodoro' : mode === 'open' ? 'open' : 'timer';
   const minutes = kind === 'pomodoro' ? POMODORO.work : kind === 'timer' ? Math.max(1, Number(mode) || 50) : 0;
+  const startTab = (await chrome.tabs.query({ active: true, windowId }))[0]?.id ?? null;
   const focus = {
     goal: String(goal || '').trim().slice(0, 120), windowId, spaceId: c.win.active, mode: kind, startedAt: now,
     phase: 'work', round: 1, phaseStartedAt: now, phaseEndsAt: minutes ? now + minutes * 60e3 : null,
     workedMs: 0, passes: {}, workMin: POMODORO.work, restMin: POMODORO.rest,
     // Tabs open when focus started: only these fold away in the sidebar; tabs opened while focusing stay.
-    before: (await chrome.tabs.query({})).map((t) => t.id),
+    before: (await chrome.tabs.query({})).map((t) => t.id).filter((id) => id !== startTab),
+    // The tab you started on stays in view (it's what you're working in).
+    startTab,
   };
   await chrome.storage.local.set({ lastFocusMode: kind === 'timer' ? String(minutes) : kind });
   await setFocus(focus);
@@ -1772,11 +1775,43 @@ async function endFocus(finished = true) {
   await chrome.alarms.clear(FOCUS_ALARM);
   if (!focus) return;
   await setFocus(null);
+  await keepFocusTabsOnTop(focus).catch((e) => console.warn('[atrium] focus order', e));
   const worked = focus.workedMs + (focus.phase === 'work' ? Date.now() - focus.phaseStartedAt : 0);
   const minutes = Math.max(1, Math.round(worked / 60e3));
   const rounds = focus.mode === 'pomodoro' ? focus.round - (focus.phase === 'work' && Date.now() < focus.phaseEndsAt ? 1 : 0) : 0;
   await chrome.storage.session.set({ focusDone: { at: Date.now(), finished, goal: focus.goal, minutes, rounds } });
   if (finished) notify('done', `Focus done · ${fmtMinutes(minutes)}`, focus.goal);
+}
+
+/**
+ * When focus ends, the list should look the way it did while focusing, with the hidden tabs back below.
+ * - A tab opened during focus from a link in a hidden tab showed at the top level while its parent was
+ *   hidden; it stays at the top level instead of moving under that (often old) tab at the bottom.
+ * - The tab focus started on goes just below the tabs opened during focus, above the ones from before.
+ */
+async function keepFocusTabsOnTop(focus) {
+  const hidden = new Set((focus.before ?? []).filter((id) => id !== focus.startTab));
+  const tabs = await chrome.tabs.query({});
+  await updateParents((p) => {
+    let changed = false;
+    for (const t of tabs) {
+      if (hidden.has(t.id) || p[t.id] == null || !hidden.has(p[t.id])) continue;
+      delete p[t.id];
+      changed = true;
+    }
+    return changed;
+  });
+  const start = tabs.find((t) => t.id === focus.startTab);
+  if (!start) return;
+  const keys = await getOrderKeys();
+  const orderOf = (t) => keys[t.id] ?? t.id;
+  const used = tabs.filter((t) => !hidden.has(t.id) && t.id !== start.id).map(orderOf);
+  const older = tabs.filter((t) => hidden.has(t.id)).map(orderOf);
+  const top = Math.max(0, ...older);
+  if (orderOf(start) > top) return; // already above the hidden ones
+  const above = used.filter((o) => o > top);
+  keys[start.id] = above.length ? (Math.min(...above) + top) / 2 : top + 1;
+  await setOrderKeys(keys);
 }
 
 /** Pomodoro: from focus to a break, or from a break to the next round. */
@@ -2183,7 +2218,7 @@ chrome.runtime.onStartup.addListener(() => setTimeout(async () => {
 async function getParents() { return (await chrome.storage.session.get('parents')).parents ?? {}; }
 async function updateParents(fn) {
   const parents = await getParents();
-  if (fn(parents) !== false) await chrome.storage.session.set({ parents });
+  if (fn(parents) !== false) { await chrome.storage.session.set({ parents }); scheduleOrderSnap(); }
 }
 chrome.webNavigation.onCreatedNavigationTarget.addListener((d) => {
   if (d.sourceTabId == null || d.tabId == null || d.sourceTabId === d.tabId) return;
@@ -2241,7 +2276,86 @@ chrome.tabs.onReplaced.addListener((added, removed) => updateParents((p) => {
 // (newer tab → bigger id). Dragging a tab or opening a grey one here stores another number for that tab.
 // session.orderKeys = { [tabId]: number }
 async function getOrderKeys() { return (await chrome.storage.session.get('orderKeys')).orderKeys ?? {}; }
-const setOrderKeys = (orderKeys) => chrome.storage.session.set({ orderKeys });
+const setOrderKeys = (orderKeys) => { scheduleOrderSnap(); return chrome.storage.session.set({ orderKeys }); };
+
+// ---------- tab order and tree across restarts ----------
+// The order numbers and the tree live in session storage, which is emptied when Chrome restarts and when
+// Atrium is reloaded or updated, and after a restart every tab has a new id. So a copy is kept in local
+// storage (local.orderSnap = { at, tabs: [{ id, url, order, parent }] }, in Chrome's tab order) and put
+// back: by tab id when the ids are still the same (Atrium updated), by address after a restart.
+let snapTimer = null;
+let quittingUntil = 0; // windows closing (maybe Chrome quitting): don't save a half-empty picture
+function scheduleOrderSnap() {
+  clearTimeout(snapTimer);
+  snapTimer = setTimeout(() => { saveOrderSnap().catch(() => {}); }, 3000);
+}
+async function saveOrderSnap() {
+  if (Date.now() < quittingUntil) return;
+  if (!(await chrome.storage.session.get('orderRestored')).orderRestored) return; // not put back yet
+  const tabs = (await chrome.tabs.query({ windowType: 'normal' })).filter((t) => t.url || t.pendingUrl);
+  if (!tabs.length) return;
+  const [keys, parents] = await Promise.all([getOrderKeys(), getParents()]);
+  await chrome.storage.local.set({ orderSnap: { at: Date.now(), tabs: tabs.map((t) => ({
+    id: t.id, url: t.url || t.pendingUrl, order: keys[t.id] ?? t.id, parent: parents[t.id] ?? null,
+  })) } });
+}
+/** final: the last try for this start; until then the saved copy isn't overwritten. */
+async function restoreOrder(final = true) {
+  if ((await chrome.storage.session.get('orderRestored')).orderRestored) return;
+  const { orderSnap } = await chrome.storage.local.get('orderSnap');
+  const tabs = await chrome.tabs.query({ windowType: 'normal' });
+  if (orderSnap?.tabs?.length && tabs.length) {
+    const [keys, parents] = await Promise.all([getOrderKeys(), getParents()]);
+    const urlOf = (t) => t?.url || t?.pendingUrl || '';
+    const byId = new Map(tabs.map((t) => [t.id, t]));
+    const now = new Map(); // id in the copy → id now
+    const sameIds = orderSnap.tabs.filter((e) => urlOf(byId.get(e.id)) === e.url).length;
+    if (sameIds >= orderSnap.tabs.length / 2) {
+      // Same browser session (Atrium reloaded or updated): the tabs kept their ids.
+      for (const e of orderSnap.tabs) {
+        if (!byId.has(e.id)) continue;
+        now.set(e.id, e.id);
+        if (!(e.id in keys)) keys[e.id] = e.order;
+      }
+    } else {
+      // After a restart: new ids. Each saved tab finds an open one with the same address, in order.
+      const free = new Map();
+      for (const t of tabs) { const u = urlOf(t); if (!free.has(u)) free.set(u, []); free.get(u).push(t); }
+      const found = [];
+      for (const e of orderSnap.tabs) {
+        const t = free.get(e.url)?.shift();
+        if (t) { now.set(e.id, t.id); found.push({ id: t.id, order: e.order }); }
+      }
+      // The old numbers belong to the last session: the restored tabs get their own new ids as numbers,
+      // handed out in their old order, so tabs opened from now on (bigger ids) still come out on top.
+      const ids = found.map((f) => f.id).sort((a, b) => a - b);
+      found.sort((a, b) => a.order - b.order).forEach((f, i) => { keys[f.id] = ids[i]; });
+    }
+    for (const e of orderSnap.tabs) {
+      const id = now.get(e.id), parent = e.parent == null ? null : now.get(e.parent);
+      if (id != null && parent != null && parents[id] == null) parents[id] = parent;
+    }
+    await chrome.storage.session.set({ orderKeys: keys, parents });
+  }
+  if (final) await chrome.storage.session.set({ orderRestored: true });
+}
+chrome.runtime.onStartup.addListener(() => {
+  // Chrome brings the tabs back over a few seconds (and Atrium may reopen the last window at 1.5 s).
+  setTimeout(() => serial(() => restoreOrder(false)), 3000);
+  setTimeout(() => serial(() => restoreOrder(true)), 8000);
+});
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason === 'install') chrome.storage.session.set({ orderRestored: true });
+  else setTimeout(() => serial(() => restoreOrder(true)), 1000);
+});
+// Started some other way (Atrium switched on again): put it back once, a little later.
+setTimeout(() => serial(() => restoreOrder(true)), 15000);
+for (const ev of ['onCreated', 'onMoved', 'onAttached', 'onReplaced']) chrome.tabs[ev].addListener(scheduleOrderSnap);
+chrome.tabs.onUpdated.addListener((_id, change) => { if (change.url) scheduleOrderSnap(); });
+chrome.tabs.onRemoved.addListener((_id, info) => {
+  if (info.isWindowClosing) { quittingUntil = Date.now() + 5000; clearTimeout(snapTimer); return; }
+  scheduleOrderSnap();
+});
 chrome.tabs.onRemoved.addListener((tabId, info) => serial(async () => {
   const k = await getOrderKeys();
   // A tab closing with its window keeps its number: it's about to be opened again in another window.
@@ -2251,7 +2365,11 @@ chrome.tabs.onRemoved.addListener((tabId, info) => serial(async () => {
 }));
 chrome.tabs.onReplaced.addListener((added, removed) => serial(async () => {
   const k = await getOrderKeys();
-  if (removed in k) { k[added] = k[removed]; delete k[removed]; await setOrderKeys(k); }
+  // A tab Chrome swapped for a new one (waking a sleeping tab, a preloaded page) keeps its place: without
+  // a stored number it would sort by its new, bigger id and jump to the top.
+  k[added] = k[removed] ?? removed;
+  delete k[removed];
+  await setOrderKeys(k);
 }));
 
 // ---------- shortcuts by physical key (any keyboard layout) ----------

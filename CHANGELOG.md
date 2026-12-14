@@ -4,6 +4,11 @@ All notable changes to Atrium (called Spaces before 1.0). Versions follow [Seman
 
 The history before 0.8.1 was reconstructed from the development log (239 requests, 14–20 November 2026), so the dates of the early versions are approximate.
 
+## 1.9.1 — 2026-12-14
+- Tab order survives a Chrome restart and an Atrium update: the order (including tabs you dragged) and the tab tree are kept in local storage and put back, by tab id after an update and by address after a restart.
+- After focus, the tabs you worked in stay on top: a tab opened during focus from a link in a hidden tab no longer moves under that old tab at the bottom, and the tab focus started on stays in view and keeps its place above the hidden ones.
+- A tab Chrome swaps for a new one (waking a sleeping tab, a preloaded page) keeps its place instead of jumping to the top.
+
 ## 1.9.0 — 2026-12-12
 - Updates: when Chrome has downloaded a new version of Atrium but not installed it yet (it waits until Atrium is idle or Chrome restarts), the sidebar shows a card with “Update now”; closing it hides it until Chrome restarts. Atrium also checks for an update at startup and every few hours. After an update, a card once says which version you're on, with a link to what's new.
 
