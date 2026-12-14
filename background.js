@@ -842,6 +842,9 @@ const handlers = {
   async openIncognito({ url, windowId }) { await openIncognito(url, windowId); },
   async setPlainTabIcons({ on }) { await chrome.storage.local.set({ plainTabIcons: !!on }); },
   async setUsageStats({ on }) { await chrome.storage.local.set({ usageStats: !!on }); },
+  /** Settings → Export / Import: everything needed to move to another copy of Atrium (see exportBackup). */
+  async exportBackup() { return exportBackup(); },
+  async importBackup({ backup }) { return importBackup(backup); },
   /** The sidebar's "Update now": Chrome installs the downloaded version and restarts Atrium with it. */
   async applyUpdate() { setTimeout(() => chrome.runtime.reload(), 100); },
   async seenWhatsNew() { await chrome.storage.local.remove('justUpdated'); },
@@ -1011,6 +1014,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   serial(async () => {
     if (msg.type === 'getState' || msg.type === 'getIndex') return h(msg);
     if (msg.type === 'openCommandBar') return h(msg);
+    if (msg.type === 'exportBackup' || msg.type === 'importBackup') return h(msg); // own storage writes
     const c = await ctx(msg.windowId ?? null);
     if (!c) throw new Error('This window is not supported');
     if (msg.windowId != null && !c.win) throw new Error('Window not found');
@@ -2564,3 +2568,80 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   tabIcons = rest;
   chrome.storage.session.set({ tabIcons }).catch(() => {});
 });
+
+// ---------- moving to another copy of Atrium (Settings → Export / Import) ----------
+// Another copy (the store version after a developer copy, or the other way round) has its own storage, so it
+// starts empty. The file carries the Spaces, Pinned items, Favorites and settings, plus which open tab was in
+// which Space and the tab order. On import, the open tab groups get their Space's name back (a fresh copy
+// renames them on its first run), and then the usual start-up matching finds them by name.
+const BACKUP_SETTINGS = ['plainTabIcons', 'usageStats', 'morningReset', 'sleepAfterMin', 'focusSites', 'lastFocusMode', 'lastActiveSpace'];
+
+async function exportBackup() {
+  const data = await getData();
+  const S = await getSess();
+  const settings = await chrome.storage.local.get(BACKUP_SETTINGS);
+  const tabs = (await chrome.tabs.query({ windowType: 'normal' })).filter((t) => t.url || t.pendingUrl);
+  const [keys, parents] = await Promise.all([getOrderKeys(), getParents()]);
+  const spaceOfTab = (t) => spaceOfGroup(S.wins[t.windowId], t.groupId);
+  return {
+    app: 'atrium', format: 1, version: chrome.runtime.getManifest().version, exportedAt: new Date().toISOString(),
+    spaces: data.spaces, favorites: data.favorites, settings,
+    active: Object.values(S.wins).map((w) => w.active).filter(Boolean),
+    tabs: tabs.map((t) => ({
+      id: t.id, url: t.url || t.pendingUrl, space: spaceOfTab(t), order: keys[t.id] ?? t.id, parent: parents[t.id] ?? null,
+    })),
+  };
+}
+
+async function importBackup(b) {
+  if (b?.app !== 'atrium' || !Array.isArray(b.spaces) || !b.spaces.length || !Array.isArray(b.favorites)) throw new Error('Not an Atrium backup file');
+  const spaces = b.spaces, favorites = b.favorites;
+  const settings = Object.fromEntries(Object.entries(b.settings ?? {}).filter(([k]) => BACKUP_SETTINGS.includes(k)));
+  await chrome.storage.local.set({ spaces, favorites, ...settings });
+
+  // Find each Space's open group: the group most of its saved tabs are in now (same id and address while
+  // Chrome hasn't restarted, else the same address), and give it the Space's name so it is matched again.
+  const open = await chrome.tabs.query({ windowType: 'normal' });
+  const urlOf = (t) => t?.url || t?.pendingUrl || '';
+  const byId = new Map(open.map((t) => [t.id, t]));
+  const free = new Map();
+  for (const t of open) { const u = urlOf(t); if (!free.has(u)) free.set(u, []); free.get(u).push(t); }
+  const used = new Set();
+  const now = new Map(); // id in the file → open tab
+  for (const e of b.tabs ?? []) {
+    const same = byId.get(e.id);
+    if (same && urlOf(same) === e.url && !used.has(same.id)) { now.set(e.id, same); used.add(same.id); }
+  }
+  for (const e of b.tabs ?? []) {
+    if (now.has(e.id)) continue;
+    const t = (free.get(e.url) ?? []).find((x) => !used.has(x.id));
+    if (t) { now.set(e.id, t); used.add(t.id); }
+  }
+  const votes = new Map(); // groupId → Map(spaceId → count)
+  for (const e of b.tabs ?? []) {
+    const t = now.get(e.id);
+    if (!e.space || !t || t.groupId === -1) continue;
+    if (!votes.has(t.groupId)) votes.set(t.groupId, new Map());
+    const v = votes.get(t.groupId);
+    v.set(e.space, (v.get(e.space) ?? 0) + 1);
+  }
+  const taken = new Set(); // one group per Space per window
+  for (const [gid, v] of votes) {
+    const sid = [...v.entries()].sort((a, c) => c[1] - a[1])[0][0];
+    const space = spaces.find((s) => s.id === sid);
+    const g = await chrome.tabGroups.get(gid).catch(() => null);
+    if (!space || !g || taken.has(`${g.windowId}:${sid}`)) continue;
+    taken.add(`${g.windowId}:${sid}`);
+    await api.updateGroup(gid, { title: spaceTitle(space), color: space.color }).catch(() => {});
+  }
+
+  // Tab order and tree: through the same copy that is used after a restart.
+  const snap = (b.tabs ?? []).filter((e) => now.has(e.id)).map((e) => ({
+    id: now.get(e.id).id, url: e.url, order: e.order, parent: e.parent == null ? null : now.get(e.parent)?.id ?? null,
+  }));
+  await chrome.storage.local.set({ orderSnap: { at: Date.now(), tabs: snap } });
+  await chrome.storage.session.set({ wins: {}, links: {}, lastTab: {}, lastActive: b.active?.[0] ?? settings.lastActiveSpace ?? null, orderKeys: {}, parents: {}, orderRestored: false });
+  await reconcileAll();
+  await restoreOrder(true);
+  return { spaces: spaces.length, favorites: favorites.length, tabs: now.size };
+}

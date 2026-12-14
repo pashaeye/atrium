@@ -4,6 +4,9 @@ All notable changes to Atrium (called Spaces before 1.0). Versions follow [Seman
 
 The history before 0.8.1 was reconstructed from the development log (239 requests, 14–20 November 2026), so the dates of the early versions are approximate.
 
+## 1.10.0 — 2026-12-14
+- Settings → Export / Import Spaces & tabs: a backup file with your Spaces, Pinned items, Favorites, settings, which open tab is in which Space and the tab order. Import it in another copy of Atrium (for example the store version after a developer copy): the open tab groups get their Spaces back.
+
 ## 1.9.1 — 2026-12-14
 - Tab order survives a Chrome restart and an Atrium update: the order (including tabs you dragged) and the tab tree are kept in local storage and put back, by tab id after an update and by address after a restart.
 - After focus, the tabs you worked in stay on top: a tab opened during focus from a link in a hidden tab no longer moves under that old tab at the bottom, and the tab focus started on stays in view and keeps its place above the hidden ones.

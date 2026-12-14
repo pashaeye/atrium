@@ -843,6 +843,9 @@ function settingsMenu() {
     { label: 'Paused sites during focus…', run: focusSitesDialog },
     { label: 'Shortcuts…', run: () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }) },
     { separator: true },
+    { label: 'Export Spaces & tabs…', run: exportBackup },
+    { label: 'Import Spaces & tabs…', run: importBackup },
+    { separator: true },
     { label: 'Send feedback…', run: () => feedbackDialog() }, // always here; the once-a-week card only when sending is set up
     { label: 'Setup guide', run: () => chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html') }) },
     { heading: `Atrium ${chrome.runtime.getManifest().version}` },
@@ -1530,3 +1533,32 @@ chrome.storage.onChanged.addListener(schedule);
 })();
 
 
+
+// ---------- Settings → Export / Import (moving to another copy of Atrium, e.g. the store version) ----------
+async function exportBackup() {
+  const backup = await act('exportBackup');
+  if (!backup) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
+  a.download = `atrium-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast('Turn off this copy of Atrium, then use Import in the other one.', 6000, { title: 'Backup saved to Downloads' });
+}
+
+function importBackup() {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.json,application/json';
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    let backup;
+    try { backup = JSON.parse(await file.text()); } catch { backup = null; }
+    if (backup?.app !== 'atrium') return toast('Choose a file made by Export Spaces & tabs.', 5000, { title: 'Not an Atrium backup', icon: ALERT_ICON, tone: 'error' });
+    if (!confirm(`Replace your Spaces, Pinned and Favorites with the ones from ${file.name}?`)) return;
+    const r = await act('importBackup', { backup });
+    if (r) toast(`${r.spaces} Space${r.spaces === 1 ? '' : 's'}, ${r.favorites} Favorite${r.favorites === 1 ? '' : 's'}, ${r.tabs} open tab${r.tabs === 1 ? '' : 's'} matched`, 5000, { title: 'Imported' });
+  };
+  input.click();
+}
