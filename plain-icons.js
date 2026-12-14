@@ -13,13 +13,18 @@
   const ICON_REL = /(^|\s)(shortcut\s+)?icon(\s|$)|apple-touch-icon|mask-icon/i;
   let on = false, mine = null, observer = null, reported = '';
 
-  const pageIcons = () => [...document.querySelectorAll('link[rel]')].filter((l) => l !== mine && ICON_REL.test(l.rel));
+  // Circles from another copy of Atrium (a switched-off developer copy, say): never the page's real icon.
+  // They're skipped when looking for it, and removed only when the setting is turned off (removing them all
+  // the time would start a tug of war with a second copy that is still on).
+  const isCircle = (l) => { try { return l !== mine && decodeURIComponent(l.getAttribute('href') || '').includes('data-spaces="plain"'); } catch { return false; } };
+  const dropCircles = () => { for (const l of document.querySelectorAll('link[rel]')) if (isCircle(l)) l.remove(); };
+  const pageIcons = () => [...document.querySelectorAll('link[rel]')].filter((l) => l !== mine && !isCircle(l) && ICON_REL.test(l.rel));
 
   /** The page's own declared icon, or '' when it declares none. Links already switched off count with
    * their original rel: after the switch-off the first guess used to be any of them (often the monochrome
    * mask-icon or the touch icon), so the reported icon changed right after the page loaded. */
   function declaredIcon() {
-    const links = [...document.querySelectorAll('link[rel]')].filter((l) => l !== mine)
+    const links = [...document.querySelectorAll('link[rel]')].filter((l) => l !== mine && !isCircle(l))
       .map((l) => ({ l, rel: l.dataset.spacesRel || l.rel })).filter((x) => ICON_REL.test(x.rel));
     const pick = links.find((x) => /icon/i.test(x.rel) && !/mask|apple/i.test(x.rel)) || links.find((x) => /apple/i.test(x.rel));
     const href = pick?.l.getAttribute('href');
@@ -63,6 +68,7 @@
     observer?.disconnect();
     observer = null;
     mine?.remove();
+    dropCircles();
     for (const l of document.querySelectorAll('link[data-spaces-rel]')) { l.rel = l.dataset.spacesRel; delete l.dataset.spacesRel; }
   }
   function start() {

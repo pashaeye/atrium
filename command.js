@@ -561,7 +561,7 @@ async function removeFromHistory(i) {
 
 function peekRow(r) {
   if (!r || r.type === 'tab' || r.group || !/^https?:/.test(r.url || '') || !canPeek()) return false;
-  if (/^https?:\/\/meet\.google\.com(?:[/:?#]|$)/.test(r.url)) return false; // calls never open in Peek
+  if (/^https?:\/\/([^/?#]+\.)?google\.com(?:[/:?#]|$)/.test(r.url)) return false; // Google's pages never open in Peek
   window.__spacesPeekOpen(r.url);
   return true;
 }

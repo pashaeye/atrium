@@ -1588,13 +1588,30 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
   serial(reconcileAll);
-  if (reason === 'install') chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html') });
+  if (reason === 'install') {
+    chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html') }).then((tab) => {
+      setTimeout(() => showWelcome(tab.windowId).catch(() => {}), 1200); // once the guide has opened
+    }, () => {});
+  }
   if (reason === 'install') track('extension_install');
   if (reason === 'update') track('extension_update');
   if (reason === 'update') updateInstalled(previousVersion);
   usagePing();
 });
 chrome.runtime.onStartup.addListener(() => { serial(reconcileAll); usagePing(); });
+
+/** Right after install: a short card next to the toolbar icon (welcome.html): how to open the sidebar, the main
+    shortcuts. It is the icon's popup just this once (welcome.js switches it back to opening the sidebar). */
+async function showWelcome(windowId) {
+  await chrome.action.setPopup({ popup: 'welcome.html' });
+  try {
+    await chrome.action.openPopup({ windowId });
+  } catch {
+    await chrome.action.setPopup({ popup: '' }); // window not focused, or Chrome too old: the guide tab is enough
+  }
+  // An open card stays open; this only makes sure the next click opens the sidebar again.
+  setTimeout(() => chrome.action.setPopup({ popup: '' }).catch(() => {}), 3000);
+}
 
 // ---------- updates ----------
 // Chrome downloads a new version from the Web Store on its own, but installs it only once Atrium is idle or
@@ -2540,6 +2557,16 @@ function rememberRealIcon(host, url) {
     await chrome.storage.local.set({ realIcons: icons });
   }).catch(() => {});
 }
+/** Pages that were open before Atrium was installed, updated or switched on have no plain-icons.js from this
+    copy: their icon is whatever was there (often another copy's grey circle, which then never turns back into
+    the real one). Add it to every loaded page, so each reports its real icon without a reload. */
+async function injectPlainIcons() {
+  for (const t of await chrome.tabs.query({ url: ['http://*/*', 'https://*/*', 'file://*/*'] })) {
+    if (t.discarded) continue; // runs by itself when the tab loads again
+    chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['plain-icons.js'] }).catch(() => {});
+  }
+}
+chrome.runtime.onInstalled.addListener(() => { setTimeout(() => injectPlainIcons().catch(() => {}), 1500); });
 const isPlainIcon = (u) => { try { return !!u && u.startsWith('data:image/svg') && decodeURIComponent(u).includes('data-spaces="plain"'); } catch { return false; } };
 /** A tab's icon for our own lists: the real one when the page shows the plain circle. */
 function realFavicon(t, icons) {
@@ -2574,7 +2601,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // starts empty. The file carries the Spaces, Pinned items, Favorites and settings, plus which open tab was in
 // which Space and the tab order. On import, the open tab groups get their Space's name back (a fresh copy
 // renames them on its first run), and then the usual start-up matching finds them by name.
-const BACKUP_SETTINGS = ['plainTabIcons', 'usageStats', 'morningReset', 'sleepAfterMin', 'focusSites', 'lastFocusMode', 'lastActiveSpace'];
+const BACKUP_SETTINGS = ['realIcons', 'plainTabIcons', 'usageStats', 'morningReset', 'sleepAfterMin', 'focusSites', 'lastFocusMode', 'lastActiveSpace'];
 
 async function exportBackup() {
   const data = await getData();
@@ -2643,5 +2670,6 @@ async function importBackup(b) {
   await chrome.storage.session.set({ wins: {}, links: {}, lastTab: {}, lastActive: b.active?.[0] ?? settings.lastActiveSpace ?? null, orderKeys: {}, parents: {}, orderRestored: false });
   await reconcileAll();
   await restoreOrder(true);
+  injectPlainIcons().catch(() => {});
   return { spaces: spaces.length, favorites: favorites.length, tabs: now.size };
 }

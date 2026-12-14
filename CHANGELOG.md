@@ -4,6 +4,15 @@ All notable changes to Atrium (called Spaces before 1.0). Versions follow [Seman
 
 The history before 0.8.1 was reconstructed from the development log (239 requests, 14–20 November 2026), so the dates of the early versions are approximate.
 
+## 1.11.0 — 2026-12-14
+- Right after install, a short card opens next to the toolbar icon: how to open the sidebar (the icon or ⌥⇧Space), pinning the icon, and the Command Bar shortcut, with Open sidebar and Setup guide buttons. After that the icon opens the sidebar as before.
+
+## 1.10.2 — 2026-12-14
+- Google's pages (Docs, Sheets, Slides, Drive, Calendar, Mail, Meet and the rest of google.com) never open in Peek: links to them open as a normal tab, from pages and from the Command Bar.
+
+## 1.10.1 — 2026-12-14
+- Real icons right after an import, install or update: open pages get the icon script at once (no reload needed), the backup carries the known site icons, and a grey circle left by another copy of Atrium is no longer taken for the page's icon.
+
 ## 1.10.0 — 2026-12-14
 - Settings → Export / Import Spaces & tabs: a backup file with your Spaces, Pinned items, Favorites, settings, which open tab is in which Space and the tab order. Import it in another copy of Atrium (for example the store version after a developer copy): the open tab groups get their Spaces back.
 
