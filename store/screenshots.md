@@ -34,5 +34,5 @@ To render one again: headless Chrome, `--headless=new --window-size=1280,800 --f
    `sips -z 800 1280 ~/Desktop/Screenshot*.png --out ~/Desktop/atrium-1.png` (one file at a time)
 4. Check: `sips -g pixelWidth -g pixelHeight ~/Desktop/atrium-1.png` → 1280 × 800.
 
-Promo images (already made): `store/promo/tile-440x280.png` (small tile, required) and
-`store/promo/marquee-1400x560.png` (marquee, optional). Sources: `tile.html`, `marquee.html`.
+Promo images: `store/promo/tile-440x280.png` (small tile, required) and `store/promo/marquee-1400x560.png`
+(marquee). Source: `store/promo/promo.html#tile` and `#marquee`, rendered like the screenshots at 440×280 and 1400×560.
