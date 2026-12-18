@@ -131,7 +131,45 @@
   // In a call, check every couple of seconds: apps flip their buttons and tracks without any event.
   setInterval(() => { if (capturing()) report(); }, 2000);
 
+  // ---- mini window: leaving a tab with a playing video opens it in Chrome's small floating window ----
+  // The same way Google Meet does it: a page that has an "enterpictureinpicture" handler is asked by Chrome to
+  // open the window when you switch to another tab, and Chrome closes it when you come back. Chrome asks only for
+  // audible media in the page itself (not in an embedded frame) and on sites where you play media, or which you
+  // allowed. A site's own handler is left alone, and so are calls.
+  let autoPip = false; // Settings → Mini window for videos; media.js sends it
+  let pipSet = false;
+  let setNative = null; // the browser's own setActionHandler, see below
+  const pipVideo = () => {
+    const area = (v) => { const r = v.getBoundingClientRect(); return r.width * r.height; };
+    return [...els]
+      .filter((m) => m instanceof HTMLVideoElement && isPlaying(m) && m.readyState > 0 && !m.disablePictureInPicture && !decorative(m))
+      .sort((a, b) => area(b) - area(a))[0] || null;
+  };
+  function enterPip() {
+    if (document.pictureInPictureElement) return;
+    pipVideo()?.requestPictureInPicture().catch(() => {});
+  }
+  function syncPip() {
+    if (!setNative || window !== window.top || handlers.enterpictureinpicture) return;
+    const want = autoPip && !capturing() && (pipSet || !!pipVideo());
+    if (want === pipSet) return;
+    try { setNative('enterpictureinpicture', want ? enterPip : null); pipSet = want; } catch { /* Chrome without it */ }
+  }
+
+  // The whole window got covered (a swipe to another full-screen app): the page is hidden although its tab is
+  // still the active one. away.js takes it from there; on an ordinary tab switch it does nothing.
+  if (window === window.top) {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) return;
+      setTimeout(() => {
+        if (document.hidden && autoPip && !capturing() && !document.fullscreenElement && !document.pictureInPictureElement
+          && (pipSet || handlers.enterpictureinpicture) && pipVideo()) post({ type: 'covered' });
+      }, 300);
+    });
+  }
+
   function snapshot() {
+    syncPip();
     const md = ms?.metadata;
     const art = md?.artwork?.length ? md.artwork[md.artwork.length - 1].src : '';
     // Decorative videos (silent backgrounds and animations: muted, no controls) aren't something to play or
@@ -204,8 +242,10 @@
   // Media Session: keep the page's handlers and notice metadata / playback state changes.
   if (ms?.setActionHandler) {
     const nativeSet = ms.setActionHandler.bind(ms);
+    setNative = nativeSet;
     ms.setActionHandler = (action, handler) => {
       handlers[action] = handler || null;
+      if (action === 'enterpictureinpicture') pipSet = false; // the page's own replaces ours
       report();
       return nativeSet(action, handler);
     };
@@ -230,6 +270,7 @@
 
   window.addEventListener('message', (e) => {
     if (e.source !== window || !e.data?.__spacesMediaCmd) return;
+    if (e.data.action === 'autoPip') { autoPip = !!e.data.on; report(); return; }
     const all = [...els];
     const el = (last && els.has(last) ? last : null) || all.find(isPlaying) || all.find((m) => m.isConnected) || null;
     const playing = el ? isPlaying(el) : ms?.playbackState === 'playing';

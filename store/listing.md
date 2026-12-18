@@ -1,4 +1,4 @@
-# Chrome Web Store listing — Atrium 1.0
+# Chrome Web Store listing — Atrium 1.14
 
 Copy each block into the matching field of the developer dashboard.
 
@@ -9,9 +9,9 @@ Copy each block into the matching field of the developer dashboard.
 Atrium — Vertical Tabs, Spaces & Sidebar
 ```
 
-**Summary** (from manifest.json, 125/132 chars)
+**Summary** (from manifest.json, 120/132 chars)
 ```
-Spaces for Chrome’s vertical tabs: Favorites, Pinned tabs, a Command Bar, Peek, focus mode and screenshots in the side panel.
+Spaces for Chrome’s vertical tabs: Favorites, Pinned tabs, a Command Bar, Peek, focus mode and a mini window for videos.
 ```
 
 **Category:** Productivity → Tools (or Workflow & Planning)
@@ -38,6 +38,12 @@ COMMAND BAR AND NEW TAB
 • Your history day by day, grouped by site.
 • @ commands: type @ and a short name to search a site or ask an AI assistant right from the bar.
 
+VIDEO THAT STAYS WITH YOU
+• Switch to another tab and the video you're watching goes on in a small window that floats on top. Come back and it closes by itself.
+• Swipe from Chrome to another full-screen app and the video comes along.
+• It's for videos with sound, on sites where Chrome allows it. One switch in Settings turns it off.
+• A mini player in the sidebar shows what's playing in any tab: pause, skip or mute it from there.
+
 PEEK
 • Shift-click a link to preview it in a card over the page, then keep it as a tab or close it.
 
@@ -46,9 +52,10 @@ FOCUS MODE
 
 MORE
 • Screenshots of the screen, an area or the whole page — copy or save as PNG.
-• A mini player for whatever plays in any tab, plus microphone and camera buttons for calls; a dot shows which tab is in a call or being shared.
+• Calls: microphone and camera buttons in the sidebar, and a dot on the tab that is in a call or being shared.
 • Sleeping tabs free memory in Spaces you aren't using.
-• Open any page in Incognito in one click.
+• Open any page in Incognito in one click. What you do there stays out of the sidebar.
+• Export your Spaces, Pinned tabs and Favorites to a file and bring them to another computer.
 • Keyboard shortcuts that work on any keyboard layout.
 • Plain icons in Chrome's tab strip, so your eye stays on the sidebar.
 
@@ -61,10 +68,10 @@ Atrium is an independent project and is not affiliated with Google or with any b
 **Official URL / Homepage:** https://pashaeye.github.io/atrium/
 **Support URL:** https://github.com/pashaeye/atrium/issues
 
-## Graphics (to make)
+## Graphics (made)
 - Icon 128×128: icons/icon-128.png
-- Screenshots 1280×800 (1–5): sidebar with Spaces; New Tab with history and @; Peek over a page; focus mode; screenshot tool / player.
-- Small promo tile 440×280. Marquee 1400×560 optional.
+- Screenshots 1280×800, in this order: store/screenshots/1-sidebar.png, 2-video.png, 3-command-bar.png, 4-peek.png, 5-focus.png
+- Small promo tile: store/promo/tile-440x280.png. Marquee: store/promo/marquee-1400x560.png.
 
 ## Privacy practices tab
 
@@ -90,9 +97,9 @@ Atrium organises the browser's tabs into Spaces in Chrome's side panel, with Fav
 | sessions | Restores tabs you just closed (Undo). |
 | declarativeNetRequestWithHostAccess | Lets a link open inside the Peek preview card when you ask for it (removes the page's frame-blocking header for that one preview). |
 | notifications | Tells you when a focus or break phase ends, and reports when a screenshot or copy can't be done. |
-| scripting | Injects the screenshot tool, the Command Bar card and the copy-link action into the current tab when you use them. |
+| scripting | Injects the screenshot tool, the Command Bar card and the copy-link action into the current tab when you use them. After an update, adds the page scripts to pages that are already open, so the sidebar and site icons come back without reloading them. |
 | webNavigation | Knows which tab opened which (tab tree) and shows a loading ring as soon as a tab starts loading. |
-| Host permission <all_urls> | Content scripts on pages you open: cover the sites you chose to pause during focus mode, accept a tab dragged out of the sidebar onto the page (it opens in a new window), detect playing media and calls for the sidebar player, open links in Peek, take screenshots (captureVisibleTab), show the Incognito frame, plain tab icons, and keyboard shortcuts that work on any keyboard layout. No page content is collected or sent. |
+| Host permission <all_urls> | Content scripts on pages you open: cover the sites you chose to pause during focus mode, accept a tab dragged out of the sidebar onto the page (it opens in a new window), detect playing media and calls for the sidebar player, let a playing video go on in Chrome's mini window (picture-in-picture) when you leave its tab, open links in Peek, take screenshots (captureVisibleTab), show the Incognito frame, plain tab icons, and keyboard shortcuts that work on any keyboard layout. No page content is collected or sent. |
 | Remote code | No. All code is in the package. (Anonymous usage statistics are sent with fetch() to Google Analytics' Measurement Protocol; no remote scripts are loaded. Feedback the user sends from Settings → Send feedback is posted with fetch() to the developer's Google Apps Script, which emails it to the developer.) |
 
 **Data usage** — tick:

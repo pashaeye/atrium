@@ -689,7 +689,8 @@ list.addEventListener('click', (e) => {
     // it keeps working with this very tab, so the tab stays as it is (by then its group is set).
     // The copy opens at once (typing and ⌘V right after ⌘T land there); this tab closes a moment later,
     // once it's clear no other extension took it. If one did, the copy closes and this tab comes back.
-    if (selfTab && !new URLSearchParams(location.search).has('focus')) {
+    // Nor for a tab you've already left: the copy would pull you back or land in another Space.
+    if (selfTab?.active && !new URLSearchParams(location.search).has('focus')) {
       try {
         const copy = await chrome.tabs.create({
           url: chrome.runtime.getURL('newtab.html?focus=1'),
@@ -698,7 +699,12 @@ list.addEventListener('click', (e) => {
         await new Promise((r) => setTimeout(r, 150));
         const now = await chrome.tabs.get(selfTab.id).catch(() => null);
         const foreign = !!now && now.groupId !== -1 && !!(await send('isForeignGroup', { groupId: now.groupId }).catch(() => false));
-        if (!foreign) { await chrome.tabs.remove(selfTab.id); return; }
+        if (!foreign) {
+          // The copy stays in this tab's Space, even if you're in another one by now.
+          if (now && now.groupId !== -1) await chrome.tabs.group({ groupId: now.groupId, tabIds: [copy.id] }).catch(() => {});
+          await chrome.tabs.remove(selfTab.id);
+          return;
+        }
         await chrome.tabs.remove(copy.id).catch(() => {});
         await chrome.tabs.update(selfTab.id, { active: true }).catch(() => {});
       } catch (e) {

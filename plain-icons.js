@@ -11,20 +11,25 @@
   const PLAIN = 'data:image/svg+xml,' + encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" data-spaces="plain"><circle cx="8" cy="8" r="5" fill="#8e8e93"/></svg>');
   const ICON_REL = /(^|\s)(shortcut\s+)?icon(\s|$)|apple-touch-icon|mask-icon/i;
-  let on = false, mine = null, observer = null, reported = '';
+  let on = false, mine = null, real = null, observer = null, reported = '';
 
   // Circles from another copy of Atrium (a switched-off developer copy, say): never the page's real icon.
   // They're skipped when looking for it, and removed only when the setting is turned off (removing them all
   // the time would start a tug of war with a second copy that is still on).
-  const isCircle = (l) => { try { return l !== mine && decodeURIComponent(l.getAttribute('href') || '').includes('data-spaces="plain"'); } catch { return false; } };
+  // The same goes for the real icon a copy puts aside for the mini video window (see showReal).
+  const isCircle = (l) => {
+    if (l === mine || l === real) return false;
+    if ('spacesReal' in l.dataset) return true;
+    try { return decodeURIComponent(l.getAttribute('href') || '').includes('data-spaces="plain"'); } catch { return false; }
+  };
   const dropCircles = () => { for (const l of document.querySelectorAll('link[rel]')) if (isCircle(l)) l.remove(); };
-  const pageIcons = () => [...document.querySelectorAll('link[rel]')].filter((l) => l !== mine && !isCircle(l) && ICON_REL.test(l.rel));
+  const pageIcons = () => [...document.querySelectorAll('link[rel]')].filter((l) => l !== mine && l !== real && !isCircle(l) && ICON_REL.test(l.rel));
 
   /** The page's own declared icon, or '' when it declares none. Links already switched off count with
    * their original rel: after the switch-off the first guess used to be any of them (often the monochrome
    * mask-icon or the touch icon), so the reported icon changed right after the page loaded. */
   function declaredIcon() {
-    const links = [...document.querySelectorAll('link[rel]')].filter((l) => l !== mine && !isCircle(l))
+    const links = [...document.querySelectorAll('link[rel]')].filter((l) => l !== mine && l !== real && !isCircle(l))
       .map((l) => ({ l, rel: l.dataset.spacesRel || l.rel })).filter((x) => ICON_REL.test(x.rel));
     const pick = links.find((x) => /icon/i.test(x.rel) && !/mask|apple/i.test(x.rel)) || links.find((x) => /apple/i.test(x.rel));
     const href = pick?.l.getAttribute('href');
@@ -48,16 +53,34 @@
     }
     if (url === reported || !alive()) return;
     reported = url;
+    showReal();
     try { chrome.runtime.sendMessage({ type: 'realIcon', host: location.hostname, url }).catch(() => {}); } catch { /* reloaded */ }
+  }
+
+  // Chrome's mini video window (picture-in-picture) and media controls show the page's icon too, and there it
+  // should be the real one. They also look at touch icons, which the tab strip on a computer never uses, and
+  // take the one whose size fits; the circle says "any size", so it's only their last choice.
+  function showReal() {
+    if (!on || !reported || !document.head) return;
+    if (!real) {
+      real = document.createElement('link');
+      real.rel = 'apple-touch-icon';
+      real.setAttribute('sizes', '16x16');
+      real.dataset.spacesReal = '';
+    }
+    if (real.href !== reported) real.href = reported;
+    if (real.parentNode !== document.head) document.head.append(real);
   }
 
   function apply() {
     if (!document.head) return;
     report();
+    showReal();
     for (const l of pageIcons()) { l.dataset.spacesRel = l.rel; l.rel = 'x-spaces-icon'; }
     if (!mine) {
       mine = document.createElement('link');
       mine.rel = 'icon';
+      mine.setAttribute('sizes', 'any');
       mine.href = PLAIN;
     }
     // Only put back when it's gone: moving it to the end on every change of <head> (pages and local dev
@@ -68,6 +91,7 @@
     observer?.disconnect();
     observer = null;
     mine?.remove();
+    real?.remove();
     dropCircles();
     for (const l of document.querySelectorAll('link[data-spaces-rel]')) { l.rel = l.dataset.spacesRel; delete l.dataset.spacesRel; }
   }

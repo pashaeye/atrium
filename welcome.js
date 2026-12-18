@@ -1,6 +1,15 @@
-// The card next to the toolbar icon, shown once after install (background.js → showWelcome).
+// The card next to the toolbar icon, shown once after install (background.js → showWelcome), and a shorter one
+// (?back) after Chrome restarts with the sidebar open (showBackCard).
 // The icon goes back to opening the sidebar right away: this card is set as the popup only for that one time.
 chrome.action.setPopup({ popup: '' }).catch(() => {});
+
+if (new URLSearchParams(location.search).has('back')) {
+  document.body.classList.add('back');
+  document.getElementById('title').textContent = 'Open your sidebar';
+  document.getElementById('lead').textContent = 'Chrome closed it when it restarted. Your tabs and Spaces are in place.';
+  document.getElementById('how').textContent = 'Or:';
+  document.getElementById('open-panel').focus(); // Enter opens it
+}
 
 const mac = /Mac/i.test(navigator.platform);
 if (!mac) document.getElementById('k-newtab').textContent = 'Ctrl';

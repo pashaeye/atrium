@@ -1,4 +1,5 @@
 import { COLOR_HEX, favicon, send, esc, spaceTitle, realIconFor, watchDarkIcons } from './shared.js';
+import { createSwipe } from './swipe.js';
 import { openMenu, openModal, confirmModal, pickModal, toast, incognitoGate } from './ui.js';
 import { icon, SPACE_ICONS, FOLDER_ICONS } from './icons.js';
 
@@ -50,7 +51,7 @@ const pageW = () => viewport.clientWidth || 1;
 
 /** Space the sidebar should show: an in-flight switch wins over (possibly stale) state. */
 function shownSpaceId() {
-  if (pending && (Date.now() > pending.until || state.activeSpaceId === pending.spaceId)) pending = null;
+  if (pending && !switching && (Date.now() > pending.until || state.activeSpaceId === pending.spaceId)) pending = null;
   return pending?.spaceId ?? state.activeSpaceId;
 }
 const activePage = () => state.spaces.find((s) => s.id === shownSpaceId()) ?? state.spaces[0];
@@ -80,10 +81,24 @@ function goTo(i) {
   offset = 0;
   place();
   paintChrome(target.id);
-  if (target.id !== state.activeSpaceId) {
-    pending = { spaceId: target.id, until: Date.now() + 2000 };
-    act('switchSpace', { spaceId: target.id });
+  // Also when the last known state already says this Space: a switch away from it may still be on its way.
+  if (target.id !== state.activeSpaceId || pending) {
+    pending = { spaceId: target.id, until: Date.now() + 10000 };
+    sendSwitch();
   }
+}
+/** One switch at a time, always to the Space shown now: the ones you only swiped past aren't opened. */
+let switching = false;
+async function sendSwitch() {
+  if (switching) return;
+  switching = true;
+  let sent = null;
+  while (pending && pending.spaceId !== sent) {
+    sent = pending.spaceId;
+    await act('switchSpace', { spaceId: sent });
+  }
+  switching = false;
+  if (pending) pending.until = Date.now() + 1000; // done: the next state says the same
 }
 
 // ---------- render ----------
@@ -524,7 +539,7 @@ function render() {
     index = i;
     if (moved || !rendered) place();
     paintChrome(state.spaces[index]?.id);
-  } else if (!locked) {
+  } else {
     place();
   }
   rendered = true;
@@ -532,48 +547,21 @@ function render() {
 let rendered = false;
 
 // ---------- two-finger swipe ----------
-// Discrete and instant: once a horizontal swipe has travelled far enough, the next/previous Space is
-// shown at once. One swipe = one switch: after a switch, the rest of that swipe (fingers still speeding
-// up, then the decaying momentum tail) is ignored. A new swipe is only recognised once the deltas have
-// started to decay and then grow again, and not sooner than 200 ms after the switch.
-const SWIPE_DISTANCE = 60; // px of accumulated deltaX that make a swipe
-let gesture = false, locked = false, idleTimer, lastAbs = 0, acc = 0, decaying = false, lockedAt = 0;
+// Discrete and instant: once a horizontal swipe has travelled far enough, the next / previous Space is shown at
+// once, and the rest of that swipe is ignored (see swipe.js).
+const swipe = createSwipe();
+let gesture = false, idleTimer;
 viewport.addEventListener('wheel', (e) => {
   if (!state) return;
   const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
   if (!gesture && !horizontal) return; // ordinary vertical scrolling of the list
   e.preventDefault();
   clearTimeout(idleTimer);
-  idleTimer = setTimeout(endGesture, 120);
-  const abs = Math.abs(e.deltaX);
-  if (locked) {
-    if (abs < lastAbs) decaying = true;
-    const newSwipe = decaying && Date.now() - lockedAt > 200 && abs >= 4 && abs > lastAbs * 1.5 + 2;
-    lastAbs = abs;
-    if (!newSwipe) return; // momentum tail of the swipe that already switched
-    locked = false;
-    acc = 0;
-  }
-  lastAbs = abs;
+  idleTimer = setTimeout(() => { gesture = false; }, 120);
   gesture = true;
-  // A change of direction starts counting again.
-  if (acc && Math.sign(e.deltaX) !== Math.sign(acc)) acc = 0;
-  acc += e.deltaX;
-  if (Math.abs(acc) < SWIPE_DISTANCE) return;
-  const dir = Math.sign(acc);
-  const n = state.spaces.length;
-  locked = true;
-  decaying = false;
-  lockedAt = Date.now();
-  acc = 0;
-  if ((dir > 0 && index < n - 1) || (dir < 0 && index > 0)) goTo(index + dir);
+  const dir = swipe(e.deltaX, e.timeStamp);
+  if (dir && state.spaces[index + dir]) goTo(index + dir);
 }, { passive: false });
-
-function endGesture() {
-  gesture = false;
-  locked = false;
-  acc = 0;
-}
 
 addEventListener('resize', () => state && place());
 
@@ -834,6 +822,10 @@ function settingsMenu() {
     {
       label: (state.plainTabIcons ? '✓\u2002' : '\u2003\u2002') + 'Plain icons in Chrome’s tab strip',
       run: () => act('setPlainTabIcons', { on: !state.plainTabIcons }),
+    },
+    {
+      label: (state.autoPip ? '✓\u2002' : '\u2003\u2002') + 'Mini window for videos when you switch tabs',
+      run: () => act('setAutoPip', { on: !state.autoPip }),
     },
     {
       label: (state.usageStats ? '✓\u2002' : '\u2003\u2002') + 'Share anonymous usage statistics',
@@ -1452,7 +1444,7 @@ async function updateAskOnce() {
   if (state.updateReady) {
     const { updateDismissed } = await chrome.storage.session.get('updateDismissed').catch(() => ({}));
     if (updateDismissed === state.updateReady) return;
-    toast(`Atrium ${state.updateReady} is ready. It takes a second; your tabs and Spaces stay as they are.`, 0, {
+    toast(`Atrium ${state.updateReady} is ready. Your tabs and Spaces stay as they are. The sidebar closes; click any page to bring it back.`, 0, {
       title: 'Update available', icon: icon('rocket-launch'),
       action: { label: 'Update now', run: () => act('applyUpdate') },
       onDone: () => chrome.storage.session.set({ updateDismissed: state.updateReady }).catch(() => {}),
@@ -1525,9 +1517,17 @@ chrome.storage.onChanged.addListener(schedule);
 (async () => {
   windowId = (await chrome.windows.getCurrent()).id;
   // Tell the background this window's sidebar is open; it may ask it to close (the sidebar shortcut).
-  const panelPort = chrome.runtime.connect({ name: 'sidebar' });
-  panelPort.postMessage({ windowId });
-  panelPort.onMessage.addListener((m) => { if (m?.type === 'close') window.close(); });
+  // Chrome stops the background when idle, which ends the connection: it asks for a new one when it starts again.
+  let panelPort = null;
+  const connect = () => {
+    if (panelPort) return;
+    panelPort = chrome.runtime.connect({ name: 'sidebar' });
+    panelPort.onDisconnect.addListener(() => { panelPort = null; });
+    panelPort.onMessage.addListener((m) => { if (m?.type === 'close') window.close(); });
+    panelPort.postMessage({ windowId });
+  };
+  connect();
+  chrome.runtime.onMessage.addListener((m) => { if (m?.type === 'panelsReport') connect(); return false; });
   await refresh();
   setTimeout(async () => { await updateAskOnce(); await feedbackAskOnce(); }, 4000); // after the sidebar has settled
 })();

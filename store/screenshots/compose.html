@@ -1,0 +1,59 @@
+<!doctype html><meta charset="utf-8">
+<!-- The five store screenshots, 1280×800 each: compose.html#sidebar, #video, #command, #peek, #focus.
+     Real window shots come from raw/ (not in git); the mini video window is drawn here, with no one else's content in it. -->
+<style>
+  * { margin: 0; box-sizing: border-box; }
+  body { width: 1280px; height: 800px; overflow: hidden; position: relative; color: #ecebf3; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+    background: radial-gradient(120% 140% at 0% 0%, #2f2a4d 0%, #1d1b29 55%, #15141c 100%); }
+  section { display: none; position: absolute; inset: 0; }
+  section:target { display: block; }
+  h1 { font-size: 46px; line-height: 1.1; letter-spacing: -0.02em; font-weight: 700; }
+  p { margin-top: 12px; font-size: 21px; line-height: 1.4; color: #b4b0c8; }
+  .head { position: absolute; left: 80px; top: 42px; width: 1120px; }
+  .orb { border-radius: 50%; background: radial-gradient(circle at 34% 30%, #fff, #d6ccff 22%, #8b6bff 55%, #4a2fc9 85%, #2a1a80); }
+  .win { position: absolute; left: 80px; top: 176px; width: 1120px; height: 640px; border-radius: 16px 16px 0 0; overflow: hidden; background: #111; box-shadow: 0 30px 80px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.1); }
+  .win img { position: absolute; display: block; }
+  /* 1 */
+  #sidebar .copy { position: absolute; left: 100px; top: 206px; width: 640px; }
+  #sidebar .orb { width: 60px; height: 60px; margin-bottom: 28px; }
+  #sidebar h1 { font-size: 54px; } #sidebar p { font-size: 22px; max-width: 500px; margin-top: 18px; }
+  #sidebar ul { margin-top: 28px; padding: 0; list-style: none; display: grid; gap: 12px; font-size: 19px; color: #d7d4e4; }
+  li::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #8b6bff; margin-right: 13px; vertical-align: 3px; }
+  #sidebar img { position: absolute; right: 100px; top: 30px; height: 740px; border-radius: 18px; box-shadow: 0 30px 80px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.06); }
+  /* 2: another full-screen app with the mini window on top */
+  .app { background: #f7f5fb; color: #2a2738; }
+  .app .nav { position: absolute; left: 0; top: 0; bottom: 0; width: 210px; background: #ece8f5; padding: 28px 20px; display: grid; gap: 16px; align-content: start; }
+  .bar { height: 11px; border-radius: 6px; background: #d5cfe5; }
+  .app .page { position: absolute; left: 280px; top: 44px; width: 560px; }
+  .app h2 { font-size: 32px; letter-spacing: -0.02em; margin-bottom: 8px; }
+  .app small { font-size: 15px; color: #8a849f; }
+  .app .txt { display: grid; gap: 15px; margin-top: 28px; } .app .txt .bar { background: #dedaea; }
+  .app h3 { font-size: 20px; margin-top: 34px; }
+</style>
+<link rel="stylesheet" href="../promo/pip.css">
+
+<section id="sidebar">
+  <div class="copy"><div class="orb"></div><h1>Your tabs, in one calm sidebar</h1>
+    <p>Spaces for each part of your day, next to Chrome’s own vertical tabs.</p>
+    <ul><li>Favorites and Pinned tabs that never get lost</li><li>Today as a tree of tabs, in your own order</li><li>A mini player for music, video and calls</li></ul></div>
+  <img src="raw/Screenshot 2026-11-21 at 19.48.13.png">
+</section>
+
+<section id="video">
+  <div class="head"><h1>Your video comes along</h1><p>Switch to another tab: the video keeps playing in a mini window on top.</p></div>
+  <div class="win"><img src="raw/Screenshot 2026-11-21 at 19.38.59.png" style="width:1240px;left:-41px;top:-36px">
+    <div class="pip" style="width:440px;right:34px;bottom:56px"><div class="sun"></div><div class="sea"></div><div class="hill a"></div><div class="hill b"></div><div class="ctl"><s></s></div><div class="line"><i></i></div></div></div>
+</section>
+
+<section id="command">
+  <div class="head"><h1>Find or ask anything</h1><p>Tabs, bookmarks and history in one field. Type @ to search a site right from it.</p></div>
+  <div class="win"><img src="raw/Screenshot 2026-11-21 at 19.59.00.png" style="width:1280px;left:-42px;top:-37px"></div>
+</section>
+<section id="peek">
+  <div class="head"><h1>Peek at a link, stay where you are</h1><p>Shift-click opens it in a card over the page. Keep it as a tab or close it.</p></div>
+  <div class="win"><img src="raw/Screenshot 2026-11-21 at 19.42.25.png" style="width:1200px;left:-39px;top:-35px"></div>
+</section>
+<section id="focus">
+  <div class="head"><h1>Focus without the noise</h1><p>A timer in the sidebar. Distracting sites pause and older tabs fold away.</p></div>
+  <div class="win"><img src="raw/Screenshot 2026-11-21 at 19.40.12.png" style="width:1240px;left:-41px;top:-141px"></div>
+</section>

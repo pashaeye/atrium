@@ -12,12 +12,19 @@ YouTube tab for the player.
 3. Wait a few seconds: the tabs open and the sidebar fills in. Open the sidebar (⌥⇧Space), close the setup page.
 4. Shoot (below). Afterwards remove the profile (profile menu → Manage profiles → ⋯ → Delete).
 
-## The five shots
-1. **Sidebar with Spaces** — a Space with Favorites, a couple of Pinned folders, Today with a tab tree and one split-view pair.
-2. **New Tab / Command Bar** — history by day, and `@yt` or `@ai` typed in the field.
-3. **Peek** — a link Shift-clicked open in the card over a page.
-4. **Focus** — the tomato running, a paused site's card on the page, “N tabs hidden” in the sidebar.
-5. **Screenshots or the player** — the screenshot bar over a page, or the mini player with music and a call.
+## The five shots (in store order)
+Drawn by `screenshots/compose.html` (one section each: `#sidebar`, `#video`, `#command`, `#peek`, `#focus`) around real
+window shots from `screenshots/raw/` (not in git).
+1. **Sidebar** — close-up with Favorites, Pinned, the tab tree, a split pair and the player.
+2. **Video** — the mini window over another app. Drawn (`promo/pip.css`), so nobody else's video is in it.
+3. **Command Bar** — a question typed after an @ name.
+4. **Peek** — a link open in the card over a page.
+5. **Focus** — a paused site's card, the tomato running, “N tabs hidden”.
+
+Don't use a raw shot that shows an address, e.g. the New Tab list with an open mailbox.
+
+To render one again: headless Chrome, `--headless=new --window-size=1280,800 --force-device-scale-factor=1
+--allow-file-access-from-files --screenshot=out.png "file://…/compose.html#video"`.
 
 ## Making them exactly 1280×800
 1. Set the Chrome window to 1280×800:

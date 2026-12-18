@@ -4,6 +4,41 @@ All notable changes to Atrium (called Spaces before 1.0). Versions follow [Seman
 
 The history before 0.8.1 was reconstructed from the development log (239 requests, 14–20 November 2026), so the dates of the early versions are approximate.
 
+## 1.15.0 — 2026-12-17
+- After Chrome restarts with the sidebar open, a small card at the toolbar icon offers to open it again.
+- After Chrome restarts with the sidebar open, the first click or key press on a page or on the New Tab brings it back (Chrome doesn't let extensions open it by themselves).
+- The same return after an update (1.14.0) never worked in current Chrome versions; fixed. The sidebar shortcut also closes the sidebar after Atrium's background has been idle.
+- A sidebar you closed yourself is no longer reopened by a click on a page that was still waiting after an update.
+
+## 1.14.2 — 2026-12-16
+- The mini video window shows the site's real icon instead of the grey circle. Chrome's tab strip keeps the circle.
+
+## 1.14.1 — 2026-12-16
+- Store summary mentions the mini window for videos. New store description, screenshots and promo images.
+
+## 1.14.0 — 2026-12-16
+- The sidebar comes back after an update: Chrome closes it when Atrium restarts and lets an extension open it only in answer to a click or a key press, so the next click or key on a page opens it again, in the windows that had it open.
+
+## 1.13.3 — 2026-12-15
+- Incognito stays private: with Atrium allowed in Incognito, a video playing there no longer shows in the player of normal windows, and Incognito tabs are left out of the saved tab order, backups and the saved site icons.
+
+## 1.13.2 — 2026-12-15
+- One swipe on the sidebar moves one Space again, however strong it is: the momentum of a swipe, which Chrome delivers in merged chunks while it's busy switching tabs, was taken for more swipes. Quick swipes back and forth are recognised more reliably too.
+- Swiping past several Spaces opens only the one you stop at, and turning back while a switch is still on its way works.
+
+## 1.13.1 — 2026-12-15
+- Swiping quickly back and forth between Spaces no longer opens new tabs or ends up in the wrong Space: a late "tab opened" event from a Space you've already left is ignored, and the group you're in is never collapsed (Chrome answers that with a blank tab).
+- An empty Space gets one New Tab and keeps it: the New Tab page no longer moves into another Space when you swipe on while it opens.
+
+## 1.13.0 — 2026-12-15
+- Mini window when you leave the screen (trial): swipe from Chrome to another full-screen app, or cover its window, and the playing video goes on in the mini window; come back and it closes. Chrome opens that window only on a tab change, so Atrium steps to a neighbour tab of the same Space while the window is covered and steps back when you return. Skipped for a video that is itself in full screen, for calls, and for half an hour on sites where Chrome didn't open the window.
+
+## 1.12.0 — 2026-12-15
+- Mini window for videos: switch away from a tab with a playing video and Chrome moves it into its small floating window, the way Google Meet does; come back and it closes. For videos with sound in the page itself (not embedded players), where Chrome allows it. On by default; Settings → Mini window for videos when you switch tabs.
+
+## 1.11.1 — 2026-12-14
+- Switching to a Space no longer opens a new tab when its tab group was renamed (another copy of Atrium names the unnamed group "Group 2" on its first run): the Space finds its group by its tabs (saved with the tab order) and its Pinned items. A stray group of blank new tabs made that way is closed and the real one taken back.
+
 ## 1.11.0 — 2026-12-14
 - Right after install, a short card opens next to the toolbar icon: how to open the sidebar (the icon or ⌥⇧Space), pinning the icon, and the Command Bar shortcut, with Open sidebar and Setup guide buttons. After that the icon opens the sidebar as before.
 

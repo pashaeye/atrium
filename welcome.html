@@ -29,15 +29,18 @@
     }
     .actions { display: flex; gap: 8px; }
     .actions .btn { flex: 1; padding: 9px 14px; }
+    /* After a Chrome restart: just the button */
+    .back .how .sub, .back ul, .back #guide { display: none; }
+    .back .how { padding: 0; background: none; box-shadow: none; color: var(--muted); }
   </style>
 </head>
 <body>
   <img class="logo" src="icons/icon-128.png" alt="">
-  <h1>Atrium is ready</h1>
-  <p class="lead">Your tabs, Spaces and Favorites live in the sidebar.</p>
+  <h1 id="title">Atrium is ready</h1>
+  <p class="lead" id="lead">Your tabs, Spaces and Favorites live in the sidebar.</p>
 
   <div class="how">
-    <p><b>Open the sidebar:</b> click this icon or press <span id="k-panel">—</span></p>
+    <p><b id="how">Open the sidebar:</b> click this icon or press <span id="k-panel">—</span></p>
     <p class="sub">Not in the toolbar? Puzzle icon → pin next to Atrium.</p>
   </div>
 

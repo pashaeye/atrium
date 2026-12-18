@@ -13,6 +13,7 @@
 
 import { COLORS, spaceTitle, sameUrl, samePage, realIconFor, iconKey } from './shared.js';
 import { track, trackMessage, dailyPing, statsOn } from './analytics.js';
+import { watchAway } from './away.js';
 import { feedbackConfigured } from './feedback.js';
 
 const uid = () => crypto.randomUUID().slice(0, 8);
@@ -45,6 +46,10 @@ const api = {
   remove: (ids) => retry(() => chrome.tabs.remove(ids)),
   updateGroup: (id, o) => retry(() => chrome.tabGroups.update(id, o)),
 };
+
+/** Open tabs, never Incognito ones. Allowed in Incognito, Atrium sees those tabs too, but nothing about them may
+    show in a normal window (the player, lists) or be saved (tab order, backups, icons). */
+const openTabs = async (query = {}) => (await chrome.tabs.query(query)).filter((t) => !t.incognito);
 
 // ---------- storage ----------
 async function getData() {
@@ -158,11 +163,13 @@ const groupLook = (space, active) => (active ? HIDDEN_LOOK : { title: spaceTitle
 async function collapseOthers(windowId, win) {
   const { spaces } = await getData();
   const groups = await chrome.tabGroups.query({ windowId });
+  const [front] = await chrome.tabs.query({ windowId, active: true });
   for (const g of groups) {
     const sid = spaceOfGroup(win, g.id);
     const space = sid && spaces.find((x) => x.id === sid);
     if (!space) continue;
     const want = groupLook(space, sid === win.active);
+    if (want.collapsed && front?.groupId === g.id) continue; // collapsing it makes Chrome open a blank tab
     if (g.title !== want.title || g.color !== want.color || g.collapsed !== want.collapsed) {
       await api.updateGroup(g.id, want).catch(() => {});
     }
@@ -178,12 +185,13 @@ async function initData() {
   // First run: existing tab groups become Spaces, native pinned tabs become Favorites.
   const spaces = [{ id: uid(), name: 'Home', icon: 'house', emoji: '', color: 'blue', pinned: [] }];
   for (const g of await chrome.tabGroups.query({})) {
+    if (!(await isNormalWindow(g.windowId))) continue; // Incognito
     const name = g.title?.trim() || `Group ${spaces.length}`;
     if (g.title !== name) await api.updateGroup(g.id, { title: name }).catch(() => {});
     if (!spaces.some((s) => spaceTitle(s) === name)) spaces.push({ id: uid(), name, icon: '', emoji: '', color: g.color, pinned: [] });
   }
   const favorites = [];
-  for (const t of await chrome.tabs.query({ pinned: true })) {
+  for (const t of await openTabs({ pinned: true })) {
     const url = t.url || t.pendingUrl;
     if (url && !favorites.some((f) => sameUrl(f.url, url))) favorites.push({ id: uid(), url, title: t.title || url });
   }
@@ -191,6 +199,63 @@ async function initData() {
   data.favorites = favorites;
   await saveData(data);
   return data;
+}
+
+/** Spaces without a group in this window take the unclaimed group holding most of their tabs: tabs that were
+    in that Space when last saved (local.orderSnap) and tabs of its Pinned items. A Space whose group holds only
+    new-tab pages (made when its real group was lost) counts as lost too: those blank tabs are closed. */
+async function findGroupsByTabs(data, win, groups, used) {
+  const free = groups.filter((g) => !used.has(g.id));
+  if (!free.length) return;
+  const all = await chrome.tabs.query({ windowId: free[0].windowId });
+  const blankOnly = new Map(); // spaceId → its group of new-tab pages
+  for (const [sid, gid] of Object.entries(win.groups)) {
+    const inG = all.filter((t) => t.groupId === gid);
+    if (inG.length && inG.every(isBlankTab)) blankOnly.set(sid, gid);
+  }
+  const lost = data.spaces.filter((s) => win.groups[s.id] == null || blankOnly.has(s.id));
+  if (!lost.length) return;
+  const { orderSnap } = await chrome.storage.local.get('orderSnap');
+  const freeIds = new Set(free.map((g) => g.id));
+  const tabs = all.filter((t) => freeIds.has(t.groupId));
+  const urlOf = (t) => t.url || t.pendingUrl || '';
+  const byId = new Map(tabs.map((t) => [t.id, t]));
+  const votes = []; // { sid, gid, n }
+  const vote = (sid, gid) => {
+    const v = votes.find((x) => x.sid === sid && x.gid === gid);
+    if (v) v.n++; else votes.push({ sid, gid, n: 1 });
+  };
+  for (const s of lost) {
+    const seen = new Set();
+    for (const e of orderSnap?.tabs ?? []) {
+      if (e.space !== s.id) continue;
+      const t = (byId.get(e.id) && urlOf(byId.get(e.id)) === e.url ? byId.get(e.id) : null)
+        ?? tabs.find((x) => !seen.has(x.id) && urlOf(x) === e.url);
+      if (t) { seen.add(t.id); vote(s.id, t.groupId); }
+    }
+    // By Pinned items only a group that looks like Atrium's own lost one: unnamed, or named "Group 2" by another
+    // copy's first run (never some other extension's group that happens to hold the same page).
+    const atriumLike = (gid) => { const g = free.find((x) => x.id === gid); return !g?.title || /^Group \d+$/.test(g.title); };
+    for (const n of items(s.pinned)) {
+      const t = tabs.find((x) => !seen.has(x.id) && samePage(urlOf(x), n.url) && atriumLike(x.groupId));
+      if (t) { seen.add(t.id); vote(s.id, t.groupId); }
+    }
+  }
+  for (const v of votes.sort((a, b) => b.n - a.n)) {
+    if ((win.groups[v.sid] != null && !blankOnly.has(v.sid)) || used.has(v.gid)) continue;
+    const old = blankOnly.get(v.sid);
+    blankOnly.delete(v.sid);
+    win.groups[v.sid] = v.gid;
+    used.add(v.gid);
+    if (old != null) {
+      const blanks = all.filter((t) => t.groupId === old).map((t) => t.id);
+      if (blanks.some((id) => all.find((t) => t.id === id)?.active)) {
+        const first = all.find((t) => t.groupId === v.gid);
+        if (first) await api.update(first.id, { active: true }).catch(() => {});
+      }
+      await api.remove(blanks).catch(() => {});
+    }
+  }
 }
 
 async function reconcileWindow(windowId, data, S) {
@@ -208,9 +273,14 @@ async function reconcileWindow(windowId, data, S) {
     const g = groups.find((g) => !used.has(g.id) && g.title === spaceTitle(s));
     if (g) { win.groups[s.id] = g.id; used.add(g.id); }
   }
+  // A group renamed by someone else (another copy of Atrium names the unnamed group "Group 2" on its first run,
+  // or the name was edited in Chrome): find it by its tabs, those saved for the Space and its Pinned items.
+  await findGroupsByTabs(data, win, groups, used);
   // The active Space's group is unnamed and grey: give it to the Space that was active last,
   // or else to the first Space that has no group in this window.
-  const unnamed = groups.find((g) => !used.has(g.id) && !g.title && g.color === 'grey');
+  // ("Group 2" in grey: the same group after another copy of Atrium named it on its first run.)
+  const unnamed = groups.find((g) => !used.has(g.id) && g.color === 'grey'
+    && (!g.title || (/^Group \d+$/.test(g.title) && !data.spaces.some((x) => spaceTitle(x) === g.title))));
   if (unnamed) {
     const { lastActiveSpace } = await chrome.storage.local.get('lastActiveSpace');
     const target = [lastActiveSpace, ...data.spaces.map((x) => x.id)]
@@ -247,7 +317,7 @@ async function relinkAll(data, S) {
     data.favorites.splice(i, 1);
     deduped = true;
   }
-  const tabs = await chrome.tabs.query({});
+  const tabs = await openTabs();
   const alive = new Set(tabs.map((t) => t.id));
   for (const [k, v] of Object.entries(S.links)) if (!alive.has(v)) delete S.links[k];
   const linked = new Set(Object.values(S.links));
@@ -334,12 +404,18 @@ async function switchSpace(windowId, spaceId, data, S) {
   S.lastActive = spaceId;
   let gid = win.groups[spaceId];
   if (gid != null && !(await groupExists(gid))) { delete win.groups[spaceId]; gid = null; }
+  if (gid == null) {
+    // Its group may have been renamed (see findGroupsByTabs): look for it before opening a new tab.
+    const groups = await chrome.tabGroups.query({ windowId });
+    await findGroupsByTabs(data, win, groups, new Set(Object.values(win.groups)));
+    gid = win.groups[spaceId] ?? null;
+  }
   const tabs = gid != null ? await chrome.tabs.query({ windowId, groupId: gid }) : [];
   const target = tabs.find((t) => t.id === S.lastTab[`${windowId}:${spaceId}`]) ?? tabs.at(-1);
   if (target) {
     await api.update(target.id, { active: true });
   } else {
-    const t = await chrome.tabs.create({ windowId, active: true });
+    const t = await chrome.tabs.create({ windowId, url: blankUrl(), active: true });
     await groupInto(windowId, spaceId, [t.id], data, S);
   }
   await collapseOthers(windowId, win);
@@ -562,7 +638,7 @@ async function getState(windowId) {
   const c = await ctx(windowId);
   if (!c) return null;
   const { data, S, win } = c;
-  const allTabs = await chrome.tabs.query({});
+  const allTabs = await openTabs();
   const byId = new Map(allTabs.map((t) => [t.id, t]));
   const parents = await getParents();
   const mediaNow = await getMedia();
@@ -631,6 +707,7 @@ async function getState(windowId) {
     sleepAfter: await getSleepAfter(),
     plainTabIcons: (await chrome.storage.local.get('plainTabIcons')).plainTabIcons !== false, // on by default
     usageStats: await statsOn(),
+    autoPip: (await chrome.storage.local.get('autoPip')).autoPip !== false, // on by default
     ...(await chrome.storage.local.get(['updateReady', 'justUpdated'])),
     feedback: feedbackConfigured(),
     realIcons,
@@ -647,7 +724,7 @@ async function getIndex(windowId) {
   const data = c?.data ?? (await initData());
   const S = c?.S ?? (await getSess());
   const tabSpace = {};
-  const allTabs = await chrome.tabs.query({});
+  const allTabs = await openTabs();
   for (const t of allTabs) {
     const sid = spaceOfGroup(S.wins[t.windowId], t.groupId);
     if (sid) tabSpace[t.id] = sid;
@@ -692,7 +769,7 @@ const handlers = {
         .find((t) => { const u = t.url || t.pendingUrl || ''; return !u || u === 'chrome://newtab/' || u.startsWith(chrome.runtime.getURL('newtab.html')); });
       if (blank) { await api.update(blank.id, { active: true }); return; }
     }
-    const t = await chrome.tabs.create({ windowId, url: url || undefined, active: true });
+    const t = await chrome.tabs.create({ windowId, url: url || blankUrl(), active: true });
     await groupInto(windowId, c.win.active, [t.id], c.data, c.S);
   },
   async activateTab({ tabId }) {
@@ -719,7 +796,7 @@ const handlers = {
       const next = others.sort((a, b) => (keys[b.id] ?? b.id) - (keys[a.id] ?? a.id))[0];
       if (next && sid) {
         const left = await chrome.tabs.query({ windowId: next.windowId });
-        if (left.length <= 1) await chrome.tabs.create({ windowId: next.windowId, active: false }).catch(() => {});
+        if (left.length <= 1) await chrome.tabs.create({ windowId: next.windowId, url: blankUrl(), active: false }).catch(() => {});
         await retry(() => chrome.tabs.move(next.id, { windowId: t.windowId, index: -1 }));
         await groupInto(t.windowId, sid, [next.id], c.data, c.S);
         await api.update(next.id, { active: true });
@@ -780,7 +857,7 @@ const handlers = {
   async closeCopies({ windowId, spaceId }, c) {
     const gid = c.win.groups[spaceId];
     if (gid == null) return 0;
-    const all = await chrome.tabs.query({});
+    const all = await openTabs();
     const elsewhere = all.filter((t) => t.windowId !== windowId && Object.entries(c.S.wins)
       .some(([wid, w]) => Number(wid) === t.windowId && w.groups?.[spaceId] === t.groupId));
     const linked = new Set(Object.values(c.S.links));
@@ -798,7 +875,7 @@ const handlers = {
     const target = c.data.spaces.some((s) => s.id === spaceId) ? spaceId : c.win.active;
     if (src.windowId !== windowId) {
       const left = await chrome.tabs.query({ windowId: src.windowId });
-      if (left.length <= 1) await chrome.tabs.create({ windowId: src.windowId, active: false }).catch(() => {});
+      if (left.length <= 1) await chrome.tabs.create({ windowId: src.windowId, url: blankUrl(), active: false }).catch(() => {});
       await retry(() => chrome.tabs.move(tabId, { windowId, index: -1 }));
     }
     await groupInto(windowId, target, [tabId], c.data, c.S);
@@ -841,12 +918,13 @@ const handlers = {
   /** Any address (a History or Bookmark result, a closed Pinned item) in an Incognito window. */
   async openIncognito({ url, windowId }) { await openIncognito(url, windowId); },
   async setPlainTabIcons({ on }) { await chrome.storage.local.set({ plainTabIcons: !!on }); },
+  async setAutoPip({ on }) { await chrome.storage.local.set({ autoPip: !!on }); },
   async setUsageStats({ on }) { await chrome.storage.local.set({ usageStats: !!on }); },
   /** Settings → Export / Import: everything needed to move to another copy of Atrium (see exportBackup). */
   async exportBackup() { return exportBackup(); },
   async importBackup({ backup }) { return importBackup(backup); },
   /** The sidebar's "Update now": Chrome installs the downloaded version and restarts Atrium with it. */
-  async applyUpdate() { setTimeout(() => chrome.runtime.reload(), 100); },
+  async applyUpdate() { await notePanels(); setTimeout(() => chrome.runtime.reload(), 100); },
   async seenWhatsNew() { await chrome.storage.local.remove('justUpdated'); },
   async setMorningReset({ on }) { await chrome.storage.local.set({ morningReset: !!on }); },
   async resetHomePages() { return morningReset({ force: true }); },
@@ -925,7 +1003,7 @@ const handlers = {
     const st = await getState(windowId);
     const ids = (st.spaces.find((s) => s.id === st.activeSpaceId)?.today ?? []).map((t) => t.id);
     if (!ids.length) return;
-    const t = await chrome.tabs.create({ windowId, active: true });
+    const t = await chrome.tabs.create({ windowId, url: blankUrl(), active: true });
     await groupInto(windowId, c.win.active, [t.id], c.data, c.S);
     await api.remove(ids);
   },
@@ -1049,6 +1127,10 @@ async function adoptLooseTab(tabId) {
   await saveSess(c.S);
 }
 
+/** A New Tab that Atrium opens itself. Straight to the copy with the cursor in its field: a plain New Tab first
+    replaces itself with that copy (see command.js), and when you had swiped on meanwhile, the copy landed in the
+    Space you were in by then and the first Space was empty again. */
+const blankUrl = () => chrome.runtime.getURL('newtab.html?focus=1');
 const isBlankTab = (t) => {
   const u = t.pendingUrl || t.url || '';
   return !u || u === 'chrome://newtab/' || u.startsWith(chrome.runtime.getURL('newtab.html'));
@@ -1140,7 +1222,9 @@ chrome.tabs.onActivated.addListener(({ tabId, windowId }) => serial(async () => 
   const c = await ctx(windowId);
   if (!c?.win) return;
   const t = await tabOrNull(tabId);
-  if (!t || t.pinned) return;
+  // Swiping fast, the next switch may be done before this event is handled. Following a tab that is no longer
+  // in front would collapse the group of the one that is, and Chrome then opens a blank tab.
+  if (!t?.active || t.windowId !== windowId || t.pinned) return;
   const sid = spaceOfGroup(c.win, t.groupId);
   if (!sid) return;
   c.S.lastTab[`${windowId}:${sid}`] = tabId;
@@ -1187,13 +1271,108 @@ chrome.commands.onCommand.addListener((command, tab) => runCommand(command, tab)
 // position instead and ask for the command here. A command already run by Chrome for the same key press
 // isn't run twice.
 let lastRun = { command: '', at: 0 };
-// Sidebars that are open, by window (each keeps a port open while it's showing).
+// Sidebars that are open, by window (each keeps a port open while it's showing). Chrome stops this script when idle
+// and the ports go with it: on every start the open sidebars are asked to connect again.
 const openPanels = new Map();
+setTimeout(() => chrome.runtime.sendMessage({ type: 'panelsReport' }).catch(() => {}), 0);
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'sidebar') return;
   let wid = null;
-  port.onMessage.addListener((m) => { if (m?.windowId != null) { wid = m.windowId; openPanels.set(wid, port); } });
-  port.onDisconnect.addListener(() => { if (wid != null && openPanels.get(wid) === port) openPanels.delete(wid); });
+  port.onMessage.addListener((m) => { if (m?.windowId != null) { wid = m.windowId; openPanels.set(wid, port); panelIsBack(wid).catch(() => {}); notePanels(); } });
+  port.onDisconnect.addListener(() => {
+    if (wid != null && openPanels.get(wid) === port) openPanels.delete(wid);
+    setTimeout(notePanels, 2000); // not when Atrium itself is being reloaded: then this never runs
+  });
+});
+
+// ---------- the sidebar after an update or a Chrome restart ----------
+// Chrome closes the sidebar when Atrium is updated or reloaded, doesn't bring it back when Chrome starts, and lets us
+// open it only in answer to a click or a key press. So the windows that had it open are kept (local.panelWins), and
+// the next click or key on a page there opens it again: reopen.js in web pages, reopen-newtab.js on our New Tab.
+// Windows still waiting for that click: in session storage, as this script may be stopped and started meanwhile.
+// After a restart windows have new ids, so all of them wait, until as many sidebars as before are back (`left`).
+const panelBack = { wins: new Set(), left: 0, card: false }; // card: the one at the toolbar icon is still to be shown
+const panelBackReady = chrome.storage.session.get('panelBack').then(({ panelBack: was }) => {
+  for (const id of was?.wins ?? []) panelBack.wins.add(id);
+  panelBack.left = was?.left ?? 0;
+  panelBack.card = !!was?.card;
+}).catch(() => {});
+const savePanelBack = () => chrome.storage.session.set({ panelBack: { wins: [...panelBack.wins], left: panelBack.left, card: panelBack.card } });
+async function notePanels() {
+  try {
+    // Chrome only tells how many sidebars are open (their windowId is always -1); which windows, they say themselves.
+    const open = await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] });
+    for (let i = 0; i < 10 && openPanels.size < open.length; i++) await new Promise((r) => setTimeout(r, 100));
+    await panelBackReady;
+    if (!open.length && panelBack.wins.size) return; // still to be brought back: keep the list for the next start
+    // Gone together with the last window (Chrome is quitting, say): it wasn't the sidebar that was closed.
+    if (!open.length && !(await chrome.windows.getAll({ windowTypes: ['normal'] })).some((w) => !w.incognito)) return;
+    await chrome.storage.local.set({ panelWins: open.length ? [...openPanels.keys()] : [] });
+  } catch (e) { console.warn('[spaces] sidebar', e); }
+}
+const addReopen = (tabId) => chrome.scripting.executeScript({ target: { tabId }, files: ['reopen.js'] }).catch(() => {}); // not on Chrome's own pages
+async function waitForClick(windowId) {
+  if (openPanels.has(windowId) || !(await isNormalWindow(windowId))) return;
+  panelBack.wins.add(windowId);
+  await savePanelBack();
+  const [tab] = await chrome.tabs.query({ windowId, active: true });
+  if (tab) addReopen(tab.id);
+}
+async function bringPanelsBack(restarted = false) {
+  const { panelWins = [] } = await chrome.storage.local.get('panelWins');
+  await panelBackReady;
+  if (!panelWins.length) return;
+  if (restarted) { panelBack.left = panelWins.length; panelBack.card = true; }
+  const ids = restarted ? (await chrome.windows.getAll({ windowTypes: ['normal'] })).map((w) => w.id) : panelWins;
+  for (const id of ids) await waitForClick(id).catch(() => {});
+  if (restarted) setTimeout(() => showBackCard().catch(() => {}), 2500); // once Chrome has brought its windows back
+}
+/** After a restart: a small card at the toolbar icon with a button that opens the sidebar, once per start. Chrome
+    shows it only in a focused window; with another app in front it waits until Chrome is. */
+async function showBackCard() {
+  await panelBackReady;
+  if (!panelBack.card) return;
+  const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
+  if (!win.focused || !panelBack.wins.has(win.id) || openPanels.has(win.id)) return;
+  panelBack.card = false;
+  if (!(await showWelcome(win.id, 'welcome.html?back'))) panelBack.card = true;
+  await savePanelBack();
+}
+// A little later: the click that brought Chrome to the front may have opened the sidebar already.
+chrome.windows.onFocusChanged.addListener(async (id) => {
+  await panelBackReady;
+  if (id > 0 && panelBack.card) setTimeout(() => showBackCard().catch(() => {}), 700);
+});
+/** The sidebar is open in this window: nothing to wait for there (or anywhere, once they are all back). */
+async function panelIsBack(windowId) {
+  await panelBackReady;
+  if (!panelBack.wins.delete(windowId)) return;
+  const done = [windowId];
+  if (panelBack.left && --panelBack.left === 0) { done.push(...panelBack.wins); panelBack.wins.clear(); panelBack.card = false; }
+  await savePanelBack();
+  // Pages that still listen must stop, or a click there would open a sidebar closed on purpose.
+  for (const id of done) {
+    for (const t of await chrome.tabs.query({ windowId: id }).catch(() => [])) chrome.tabs.sendMessage(t.id, { type: 'reopenOff' }).catch(() => {});
+  }
+}
+chrome.runtime.onStartup.addListener(() => bringPanelsBack(true).catch(() => {}));
+// Chrome, or Atrium itself, may bring windows back a little after the start.
+chrome.windows.onCreated.addListener(async (w) => { await panelBackReady; if (panelBack.left) waitForClick(w.id).catch(() => {}); });
+chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => { await panelBackReady; if (panelBack.wins.has(windowId)) addReopen(tabId); });
+chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
+  if (change.status !== 'complete' || !tab.active) return;
+  await panelBackReady;
+  if (panelBack.wins.has(tab.windowId)) addReopen(tabId);
+});
+// A sidebar closed while this script was stopped: there was no port to notice it by, so look on every start.
+setTimeout(notePanels, 3000);
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg?.type !== 'reopenPanel' || !sender.tab) return false;
+  const { windowId } = sender.tab;
+  if (openPanels.has(windowId)) return false;
+  // Right away, with nothing awaited before it: Chrome counts this as the click only for a moment.
+  chrome.sidePanel.open({ windowId }).catch((e) => console.warn('[spaces] sidebar', e));
+  return false;
 });
 
 function runCommand(command, tab) {
@@ -1259,7 +1438,7 @@ async function tabCommand(command, windowId, c) {
     case 'duplicate-tab': await handlers.duplicateTab({ tabId: tab.id }, c); return;
     case 'reset-pinned': if (itemId) await handlers.resetItem({ itemId }, c); return;
     case 'player-toggle': {
-      const list = await playerList(await chrome.tabs.query({}), await getFocus());
+      const list = await playerList(await openTabs(), await getFocus());
       const p = list.find((x) => x.playing) || list[0];
       if (!p) return;
       if (p.controllable) await handlers.mediaControl({ tabId: p.tabId, action: 'toggle' });
@@ -1446,7 +1625,7 @@ function updateMedia(fn) {
 
 function onMediaState(sender, st) {
   const tabId = sender.tab?.id;
-  if (tabId == null) return;
+  if (tabId == null || sender.tab.incognito) return;
   updateMedia((media) => {
     const prev = media[tabId];
     // A frame with nothing left to play only clears the entry it created itself.
@@ -1559,7 +1738,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg?.type === 'realIcon' && typeof msg.host === 'string' && /^(https?|file|data):/.test(msg.url || '')) {
     // Per app (see iconKey in shared.js), and per tab for the tab that reported it.
-    rememberRealIcon(sender.url ? iconKey(sender.url) || msg.host : msg.host, msg.url);
+    // Saved per site, so not from Incognito: the list of sites would tell where you've been.
+    if (!sender.tab?.incognito) rememberRealIcon(sender.url ? iconKey(sender.url) || msg.host : msg.host, msg.url);
     // The tab's own icon only while the tab is still on that page's site: a report that arrives late, after
     // the tab went on (from a Google search result to Slides or Miro), used to give the new page the old icon.
     if (sender.tab?.id != null && sender.url) {
@@ -1596,21 +1776,25 @@ chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
   if (reason === 'install') track('extension_install');
   if (reason === 'update') track('extension_update');
   if (reason === 'update') updateInstalled(previousVersion);
+  if (reason === 'update') bringPanelsBack().catch(() => {});
   usagePing();
 });
 chrome.runtime.onStartup.addListener(() => { serial(reconcileAll); usagePing(); });
 
 /** Right after install: a short card next to the toolbar icon (welcome.html): how to open the sidebar, the main
-    shortcuts. It is the icon's popup just this once (welcome.js switches it back to opening the sidebar). */
-async function showWelcome(windowId) {
-  await chrome.action.setPopup({ popup: 'welcome.html' });
+    shortcuts. Also, shorter, after a Chrome restart (showBackCard). It is the icon's popup just this once (welcome.js switches it back to opening the sidebar). */
+async function showWelcome(windowId, popup = 'welcome.html') {
+  let shown = true;
+  await chrome.action.setPopup({ popup });
   try {
     await chrome.action.openPopup({ windowId });
   } catch {
+    shown = false;
     await chrome.action.setPopup({ popup: '' }); // window not focused, or Chrome too old: the guide tab is enough
   }
   // An open card stays open; this only makes sure the next click opens the sidebar again.
   setTimeout(() => chrome.action.setPopup({ popup: '' }).catch(() => {}), 3000);
+  return shown;
 }
 
 // ---------- updates ----------
@@ -1649,7 +1833,7 @@ async function usagePing() {
       favorites: data.favorites.length,
       pinned: data.spaces.reduce((n, s) => n + count(s.pinned || []), 0),
       windows: (await chrome.windows.getAll({ windowTypes: ['normal'] })).length,
-      tabs: (await chrome.tabs.query({})).length,
+      tabs: (await openTabs()).length,
       plain_icons: local.plainTabIcons !== false ? 1 : 0,
       morning_reset: local.morningReset ? 1 : 0,
     });
@@ -1780,7 +1964,7 @@ async function startFocus(windowId, { goal = '', mode = 'pomodoro' } = {}, c) {
     phase: 'work', round: 1, phaseStartedAt: now, phaseEndsAt: minutes ? now + minutes * 60e3 : null,
     workedMs: 0, passes: {}, workMin: POMODORO.work, restMin: POMODORO.rest,
     // Tabs open when focus started: only these fold away in the sidebar; tabs opened while focusing stay.
-    before: (await chrome.tabs.query({})).map((t) => t.id).filter((id) => id !== startTab),
+    before: (await openTabs()).map((t) => t.id).filter((id) => id !== startTab),
     // The tab you started on stays in view (it's what you're working in).
     startTab,
   };
@@ -1812,7 +1996,7 @@ async function endFocus(finished = true) {
  */
 async function keepFocusTabsOnTop(focus) {
   const hidden = new Set((focus.before ?? []).filter((id) => id !== focus.startTab));
-  const tabs = await chrome.tabs.query({});
+  const tabs = await openTabs();
   await updateParents((p) => {
     let changed = false;
     for (const t of tabs) {
@@ -1907,7 +2091,7 @@ chrome.tabs.onActivated.addListener(({ tabId }) => serial(async () => {
   await setFocus(focus);
   // …and moves to the top of Today, so it stays with the tabs of this focus when focus ends.
   const keys = await getOrderKeys();
-  const top = Math.max(0, ...Object.values(keys), ...(await chrome.tabs.query({})).map((t) => t.id));
+  const top = Math.max(0, ...Object.values(keys), ...(await openTabs()).map((t) => t.id));
   await setOrderKeys({ ...keys, [tabId]: top + 1 });
 }));
 
@@ -2313,18 +2497,19 @@ function scheduleOrderSnap() {
 async function saveOrderSnap() {
   if (Date.now() < quittingUntil) return;
   if (!(await chrome.storage.session.get('orderRestored')).orderRestored) return; // not put back yet
-  const tabs = (await chrome.tabs.query({ windowType: 'normal' })).filter((t) => t.url || t.pendingUrl);
+  const tabs = (await openTabs({ windowType: 'normal' })).filter((t) => t.url || t.pendingUrl);
   if (!tabs.length) return;
-  const [keys, parents] = await Promise.all([getOrderKeys(), getParents()]);
+  const [keys, parents, S] = await Promise.all([getOrderKeys(), getParents(), getSess()]);
   await chrome.storage.local.set({ orderSnap: { at: Date.now(), tabs: tabs.map((t) => ({
     id: t.id, url: t.url || t.pendingUrl, order: keys[t.id] ?? t.id, parent: parents[t.id] ?? null,
+    space: spaceOfGroup(S.wins[t.windowId], t.groupId),
   })) } });
 }
 /** final: the last try for this start; until then the saved copy isn't overwritten. */
 async function restoreOrder(final = true) {
   if ((await chrome.storage.session.get('orderRestored')).orderRestored) return;
   const { orderSnap } = await chrome.storage.local.get('orderSnap');
-  const tabs = await chrome.tabs.query({ windowType: 'normal' });
+  const tabs = await openTabs({ windowType: 'normal' });
   if (orderSnap?.tabs?.length && tabs.length) {
     const [keys, parents] = await Promise.all([getOrderKeys(), getParents()]);
     const urlOf = (t) => t?.url || t?.pendingUrl || '';
@@ -2466,7 +2651,7 @@ function refreshTabPicture() {
   clearTimeout(pictureTimer);
   pictureTimer = setTimeout(() => serial(async () => {
     const [tabs, wins, S, old] = await Promise.all([
-      chrome.tabs.query({}), chrome.windows.getAll({ windowTypes: ['normal'] }).then((ws) => ws.filter(isSpacesWindow)), getSess(), getTabPicture(),
+      openTabs(), chrome.windows.getAll({ windowTypes: ['normal'] }).then((ws) => ws.filter(isSpacesWindow)), getSess(), getTabPicture(),
     ]);
     const liveWins = new Set(wins.map((w) => w.id));
     const linked = new Set(Object.values(S.links));
@@ -2601,13 +2786,13 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // starts empty. The file carries the Spaces, Pinned items, Favorites and settings, plus which open tab was in
 // which Space and the tab order. On import, the open tab groups get their Space's name back (a fresh copy
 // renames them on its first run), and then the usual start-up matching finds them by name.
-const BACKUP_SETTINGS = ['realIcons', 'plainTabIcons', 'usageStats', 'morningReset', 'sleepAfterMin', 'focusSites', 'lastFocusMode', 'lastActiveSpace'];
+const BACKUP_SETTINGS = ['realIcons', 'plainTabIcons', 'autoPip', 'usageStats', 'morningReset', 'sleepAfterMin', 'focusSites', 'lastFocusMode', 'lastActiveSpace'];
 
 async function exportBackup() {
   const data = await getData();
   const S = await getSess();
   const settings = await chrome.storage.local.get(BACKUP_SETTINGS);
-  const tabs = (await chrome.tabs.query({ windowType: 'normal' })).filter((t) => t.url || t.pendingUrl);
+  const tabs = (await openTabs({ windowType: 'normal' })).filter((t) => t.url || t.pendingUrl);
   const [keys, parents] = await Promise.all([getOrderKeys(), getParents()]);
   const spaceOfTab = (t) => spaceOfGroup(S.wins[t.windowId], t.groupId);
   return {
@@ -2628,7 +2813,7 @@ async function importBackup(b) {
 
   // Find each Space's open group: the group most of its saved tabs are in now (same id and address while
   // Chrome hasn't restarted, else the same address), and give it the Space's name so it is matched again.
-  const open = await chrome.tabs.query({ windowType: 'normal' });
+  const open = await openTabs({ windowType: 'normal' });
   const urlOf = (t) => t?.url || t?.pendingUrl || '';
   const byId = new Map(open.map((t) => [t.id, t]));
   const free = new Map();
@@ -2673,3 +2858,6 @@ async function importBackup(b) {
   injectPlainIcons().catch(() => {});
   return { spaces: spaces.length, favorites: favorites.length, tabs: now.size };
 }
+
+// Mini window when you swipe to another screen while a video plays (see away.js).
+watchAway();

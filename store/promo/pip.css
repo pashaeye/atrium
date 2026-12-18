@@ -1,0 +1,12 @@
+/* The mini video window, drawn (16:9): set its width and place. */
+.pip { position: absolute; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: linear-gradient(#34246e 0%, #8a4fa8 38%, #f08a6b 66%, #ffd08a 72%); box-shadow: 0 24px 60px rgba(30,18,80,.45), 0 0 0 1px rgba(255,255,255,.25); }
+.pip > * { position: absolute; }
+.pip .sun { left: 68%; top: 38%; width: 17%; aspect-ratio: 1; border-radius: 50%; background: #fff0c4; box-shadow: 0 0 60px 20px rgba(255,220,150,.55); }
+.pip .sea { left: 0; right: 0; top: 66%; bottom: 0; background: linear-gradient(#e58a77, #5b3a86 60%, #35246b); }
+.pip .hill { border-radius: 50%; }
+.pip .hill.a { left: -16%; width: 74%; height: 90%; bottom: -48%; background: #3b2769; }
+.pip .hill.b { right: -24%; width: 70%; height: 64%; bottom: -38%; background: #2a1b52; }
+.pip .ctl { left: 50%; top: 50%; width: 13%; aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; background: rgba(20,14,40,.55); }
+.pip .ctl s { position: absolute; inset: 31% 34%; border: solid #fff; border-width: 0 .28em; font-size: clamp(8px, 1.4vw, 20px); }
+.pip .line { left: 4%; right: 4%; bottom: 6%; height: 5px; border-radius: 3px; background: rgba(255,255,255,.35); }
+.pip .line i { display: block; width: 42%; height: 100%; border-radius: 3px; background: #fff; }
