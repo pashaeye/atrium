@@ -26,25 +26,36 @@ if (u && /^https?:$/.test(u.protocol)) {
 
   const close = () => window.parent.postMessage({ __spacesPeek: 'close' }, '*');
   const keep = async (spaceId) => {
-    try { await chrome.runtime.sendMessage({ type: 'peekKeep', url: u.href, spaceId }); } catch {}
+    let res = null;
+    try { res = await chrome.runtime.sendMessage({ type: 'peekKeep', url: u.href, spaceId }); } catch {}
+    if (res?.error) { $('#cur-name').textContent = 'Couldn’t open'; return; } // the card stays, so the link isn't lost
     close();
   };
 
   // Spaces of this window: the main button opens in the current one, ▾ lists all of them.
   let spaces = [];
   let current = null;
+  let incognito = false; // the main button opens it right here, in Incognito; Spaces (outside it) are in the menu
   (async () => {
     try {
+      incognito = !!(await chrome.runtime.sendMessage({ type: 'peekWhere' }))?.incognito;
       const windowId = (await chrome.windows.getCurrent()).id;
       const res = await chrome.runtime.sendMessage({ type: 'getIndex', windowId });
       spaces = res?.result?.spaces ?? [];
       current = spaces.find((s) => s.id === res?.result?.activeSpaceId) ?? spaces[0] ?? null;
     } catch {}
+    if (incognito) {
+      current = null;
+      $('#cur-ico').innerHTML = icon('detective-line');
+      $('#cur-name').textContent = 'Incognito';
+      $('#keep').title = 'Keep as a tab in this Incognito window';
+      $('#more').title = 'Open outside Incognito, in a Space';
+    }
     if (current) {
       $('#cur-ico').innerHTML = glyph(current);
       $('#cur-name').textContent = current.name;
     }
-    if (spaces.length < 2) $('#more').hidden = true;
+    if (spaces.length < (incognito ? 1 : 2)) $('#more').hidden = true;
   })();
 
   $('#more').innerHTML = icon('caret-down');
@@ -53,7 +64,7 @@ if (u && /^https?:$/.test(u.protocol)) {
     e.stopPropagation();
     const m = $('#spaces');
     if (!m.hidden) { m.hidden = true; return; }
-    m.innerHTML = spaces.map((s) => `<button data-id="${s.id}"><span class="s-ico">${glyph(s)}</span>${esc(s.name)}${s.id === current?.id ? '<span class="cur">current</span>' : ''}</button>`).join('');
+    m.innerHTML = (incognito ? '<div class="menu-head">Outside Incognito, in a Space</div>' : '') + spaces.map((s) => `<button data-id="${s.id}"><span class="s-ico">${glyph(s)}</span>${esc(s.name)}${s.id === current?.id ? '<span class="cur">current</span>' : ''}</button>`).join('');
     m.hidden = false;
   });
   $('#spaces').addEventListener('click', (e) => {

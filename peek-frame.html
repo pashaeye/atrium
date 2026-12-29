@@ -27,6 +27,7 @@
     .menu.spaces { position: absolute; top: 38px; right: 40px; }
     .menu.spaces button { display: flex; align-items: center; gap: 8px; }
     .menu.spaces .cur { color: var(--muted); margin-left: auto; font-size: 11px; }
+    .menu.spaces .menu-head { padding: 6px 10px 4px; font-size: 11px; color: var(--muted); }
     iframe { flex: 1; width: 100%; border: 0; background: #fff; }
   </style>
 </head>
@@ -35,7 +36,7 @@
     <img id="fav" alt="">
     <span class="host" id="host"></span>
     <div class="split">
-      <button id="keep" title="Keep as a tab in this Space">Open in <span class="s-ico" id="cur-ico"></span><span id="cur-name">Space</span></button>
+      <button id="keep" title="Keep as a tab in this Space"><span id="open-in">Open in</span> <span class="s-ico" id="cur-ico"></span><span id="cur-name">Space</span></button>
       <button class="more" id="more" title="Choose a Space"></button>
     </div>
     <button class="btn-icon x" id="close" title="Close (Esc)">×</button>

@@ -4,6 +4,14 @@ All notable changes to Atrium (called Spaces before 1.0). Versions follow [Seman
 
 The history before 0.8.1 was reconstructed from the development log (239 requests, 14–20 November 2026), so the dates of the early versions are approximate.
 
+## 1.16.0 — 2026-12-29
+- The sidebar works in Incognito windows (when Atrium is allowed there): a plain list of the window's tabs to switch, close, mute, reorder and open. No Spaces, and nothing is saved.
+- Peek in Incognito: the main button opens the link in the same Incognito window; the Spaces are in the ▾ menu and open it in a normal window. The button used to do nothing.
+- The open tab is always visible in the sidebar. When it belongs to no Space (a tab group of another extension, or pinned in Chrome), it shows above the Space with a "Move here" button.
+- The list scrolls to the open tab when it changes; a folded folder still shows the tab inside it that is open.
+- The open tab stands out more: the Space's colour and a bar at the left edge.
+- A Pinned tab that has gone to another page also shows that page's title.
+
 ## 1.15.0 — 2026-12-17
 - After Chrome restarts with the sidebar open, a small card at the toolbar icon offers to open it again.
 - After Chrome restarts with the sidebar open, the first click or key press on a page or on the New Tab brings it back (Chrome doesn't let extensions open it by themselves).

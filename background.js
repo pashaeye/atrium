@@ -693,9 +693,17 @@ async function getState(windowId) {
         active: false, windowId: e.windowId, lastAccessed: 0, discarded: false, order: orderKeys[id] ?? Number(id), moving: true,
       })));
 
+  // The open tab when no Space or Favorite holds it: in a group of another extension (Claude in Chrome, say) or
+  // pinned in Chrome's own strip. The lists don't have it, so the sidebar shows it on its own. (A loose tab joins
+  // the Space a moment later, see ADOPT_DELAY.)
+  const front = allTabs.find((t) => t.active && t.windowId === windowId);
+  const inLists = !front || linkedTabIds.has(front.id) || spaceOfGroup(win, front.groupId) || (front.groupId === -1 && !front.pinned);
+  const frontGroup = !inLists && front.groupId !== -1 ? await chrome.tabGroups.get(front.groupId).catch(() => null) : null;
+
   // Every Space is sent in full so the sidebar carousel can show neighbours while swiping.
   return {
     windowId,
+    outside: inLists ? null : { tab: tabInfo(front), group: frontGroup && { title: frontGroup.title || '', color: frontGroup.color } },
     activeSpaceId: active?.id,
     spaces: data.spaces.map((s) => ({
       id: s.id, name: s.name, icon: s.icon || '', emoji: s.emoji, color: s.color, todaySort: s.todaySort || 'manual', tabCount: counts[s.id] ?? 0,
@@ -1307,7 +1315,9 @@ async function notePanels() {
     if (!open.length && panelBack.wins.size) return; // still to be brought back: keep the list for the next start
     // Gone together with the last window (Chrome is quitting, say): it wasn't the sidebar that was closed.
     if (!open.length && !(await chrome.windows.getAll({ windowTypes: ['normal'] })).some((w) => !w.incognito)) return;
-    await chrome.storage.local.set({ panelWins: open.length ? [...openPanels.keys()] : [] });
+    const wins = [];
+    for (const id of open.length ? openPanels.keys() : []) if (await isNormalWindow(id)) wins.push(id); // not Incognito
+    await chrome.storage.local.set({ panelWins: wins });
   } catch (e) { console.warn('[spaces] sidebar', e); }
 }
 const addReopen = (tabId) => chrome.scripting.executeScript({ target: { tabId }, files: ['reopen.js'] }).catch(() => {}); // not on Chrome's own pages
@@ -1707,6 +1717,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     // Media that played inside the card belonged to one of its frames: it's gone with the card.
     updateMedia((m) => (m[tabId] && m[tabId].frameId !== 0 ? void delete m[tabId] : false));
     disallowEmbedding(tabId).then(() => sendResponse({}));
+    return true;
+  }
+  // The card asks where it is: in Incognito its main button opens the link right there, not in a Space.
+  if (msg?.type === 'peekWhere' && sender.tab) { sendResponse({ incognito: !!sender.tab.incognito }); return false; }
+  if (msg?.type === 'peekKeep' && sender.tab?.incognito && /^https?:/.test(msg.url || '')) {
+    peekKeepIncognito(sender.tab, msg).then(() => sendResponse({ ok: true }), (e) => sendResponse({ error: String(e?.message || e) }));
     return true;
   }
   if (msg?.type === 'peekKeep' && sender.tab && /^https?:/.test(msg.url || '')) {
@@ -2212,6 +2228,31 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 // ---------- Incognito ----------
+/** "Open" in a Peek card shown in Incognito: a new tab next to this one. A Space picked in the card's menu means
+    leaving Incognito: the link opens there in a normal window (the last used one, or a new one). */
+async function peekKeepIncognito(tab, { url, spaceId }) {
+  if (!spaceId) {
+    await chrome.tabs.create({ windowId: tab.windowId, index: tab.index + 1, openerTabId: tab.id, url, active: true });
+    return;
+  }
+  const wins = (await chrome.windows.getAll({ windowTypes: ['normal'], populate: true })).filter(isSpacesWindow);
+  const used = (w) => Math.max(0, ...w.tabs.map((t) => t.lastAccessed ?? 0));
+  const last = wins.sort((a, b) => used(b) - used(a))[0];
+  const fresh = last ? null : await chrome.windows.create({ url });
+  const windowId = (last ?? fresh).id;
+  await serial(async () => {
+    const c = await ctx(windowId);
+    if (!c?.win || !c.data.spaces.some((s) => s.id === spaceId)) throw new Error('This Space is gone');
+    const id = fresh?.tabs?.[0]?.id ?? (await chrome.tabs.create({ windowId, url, active: spaceId === c.win.active })).id;
+    await groupInto(windowId, spaceId, [id], c.data, c.S);
+    if (spaceId !== c.win.active) {
+      c.S.lastTab[`${windowId}:${spaceId}`] = id;
+      await switchSpace(windowId, spaceId, c.data, c.S);
+    }
+    await saveSess(c.S);
+  });
+  await chrome.windows.update(windowId, { focused: true });
+}
 /** Open an address in an Incognito window: an open one if the extension can see it, else a new one (full
     screen if the window it came from is). The page loads fresh there: signed out, nothing from your profile. */
 async function openIncognito(url, fromWindowId) {

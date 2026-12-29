@@ -1,5 +1,6 @@
 import { COLOR_HEX, favicon, send, esc, spaceTitle, realIconFor, watchDarkIcons } from './shared.js';
 import { createSwipe } from './swipe.js';
+import { renderPrivate } from './private.js';
 import { openMenu, openModal, confirmModal, pickModal, toast, incognitoGate } from './ui.js';
 import { icon, SPACE_ICONS, FOLDER_ICONS } from './icons.js';
 
@@ -32,7 +33,9 @@ async function refresh() {
   }
   state = next;
   $('#app').hidden = !state;
-  $('#unsupported').hidden = !!state;
+  const own = !state && (await renderPrivate($('#private'), windowId)); // an Incognito window has no Spaces, only tabs
+  $('#private').hidden = !own;
+  $('#unsupported').hidden = !!state || own;
   if (state) render();
 }
 let timer;
@@ -335,18 +338,44 @@ function tabRow(t, tree = {}) {
   </div>`;
 }
 
+/** A folded folder still shows the tab that is open now. */
+const openInside = (nodes) => nodes.flatMap((n) => (n.type === 'folder' ? openInside(n.children) : n.tab?.active ? [n] : []));
+/** The open tab when no Space holds it (state.outside, see getState): on its own, above the Spaces. */
+function renderOutside() {
+  const o = state.outside;
+  const el = $('#outside');
+  el.hidden = !o;
+  const space = activePage();
+  setHTML(el, !o ? '' : `<div class="outside-head"><i style="background:${COLOR_HEX[o.group?.color] ?? 'var(--faint)'}"></i>
+      <span>Open now, ${o.group ? `in ${o.group.title ? `the group “${esc(o.group.title)}”` : 'another tab group'}` : 'pinned in Chrome'}</span>
+      <button class="btn-mini" data-cmd="adopt-outside" title="Move this tab to ${esc(space.name)}">Move here</button></div>${tabRow(o.tab)}`);
+}
+/** Bring the open tab into view when it changes (not on every update: the list may be scrolled on purpose). */
+let seenFront = null;
+function showFront() {
+  if (gesture) return;
+  const row = track.children[index]?.querySelector('.row.active');
+  const key = row && `${index}:${row.dataset.kind}:${row.dataset.id}`;
+  if (!key || key === seenFront) return;
+  seenFront = key;
+  const box = row.closest('.page-scroll');
+  const r = row.getBoundingClientRect(), b = box.getBoundingClientRect();
+  if (r.top >= b.top && r.bottom <= b.bottom) return;
+  box.scrollTo({ top: box.scrollTop + r.top - b.top - (b.height - r.height) / 2, behavior: 'smooth' });
+}
+
 function treeRows(nodes, depth) {
   return nodes.map((n) => {
     if (n.type === 'folder') {
       return `<div class="row folder" draggable="true" data-kind="folder" data-id="${n.id}" style="--depth:${depth}" title="Click to open or close · drag pinned tabs into it">
           <span class="caret${n.collapsed ? '' : ' open'}">${icon('caret-right')}</span><span class="f-ico">${icon(n.icon || 'folder')}</span>
           <span class="title">${esc(n.name)}</span>
-        </div>${n.collapsed ? '' : treeRows(n.children, depth + 1)}`;
+        </div>${treeRows(n.collapsed ? openInside(n.children) : n.children, depth + 1)}`;
     }
     const t = n.tab;
     return `<div class="row item ${t ? 'open' : ''} ${t?.active ? 'active' : ''}${t?.discarded ? ' asleep' : ''}" draggable="true" data-kind="item" data-id="${n.id}" style="--depth:${depth}" title="${tipOf(n.title, t, n.url, [t ? (n.moved ? 'pinned · moved to another page' : 'pinned') : 'pinned · not open'])}">
         <span class="ico-wrap${isLoading(t) ? ' loading' : ''}"><img class="ico" src="${esc(iconOf(t, n.url))}" alt=""></span>
-        <span class="title">${esc(n.title || n.url)}</span>
+        <span class="title">${esc(n.title || n.url)}${n.moved && t.title && t.title !== n.title ? `<span class="now"> · ${esc(t.title)}</span>` : ''}</span>
         ${t ? audioButton(t) : ''}
         ${t ? shareMarkup(t.id) : ''}
         ${t && canShoot(t.url) ? `<button class="btn-icon" data-act="shot" title="${SHOT_TIP}">${CAMERA_ICON}</button>` : ''}
@@ -510,6 +539,8 @@ function render() {
       <img src="${esc(iconOf(f.tab, f.url))}" alt="">${f.tab ? shareMarkup(f.tab.id) : ''}
     </div>`).join(''));
 
+  renderOutside();
+
   // Keep each page's scroll position when the pages are rebuilt.
   const scroll = {};
   track.querySelectorAll('.page').forEach((p) => { scroll[p.dataset.space] = p.firstElementChild.scrollTop; });
@@ -542,6 +573,7 @@ function render() {
   } else {
     place();
   }
+  showFront();
   rendered = true;
 }
 let rendered = false;
@@ -567,7 +599,7 @@ addEventListener('resize', () => state && place());
 
 // ---------- lookups ----------
 const allToday = () => state.spaces.flatMap((s) => s.today);
-const findTab = (id) => allToday().find((t) => t.id === Number(id));
+const findTab = (id) => [...allToday(), ...(state.outside ? [state.outside.tab] : [])].find((t) => t.id === Number(id));
 const findFav = (id) => state.favorites.find((f) => f.id === id);
 function findNode(id, nodes = state.spaces.flatMap((s) => s.pinned)) {
   for (const n of nodes) {
@@ -635,6 +667,7 @@ document.addEventListener('click', async (e) => {
   }
   const cmd = e.target.closest('[data-cmd]');
   switch (cmd?.dataset.cmd) {
+    case 'adopt-outside': return state.outside && act('moveTabToSpace', { tabId: state.outside.tab.id, spaceId: shownSpaceId() });
     case 'pl-go': return act('activateTab', { tabId: Number(cmd.dataset.tab) });
     case 'pl-toggle': {
       const tabId = Number(cmd.dataset.tab);
